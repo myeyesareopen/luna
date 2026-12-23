@@ -2,7 +2,8 @@
   "identifier": "desktop",
   "windows": [
     "main",
-    "panel"
+    "panel",
+    "speech"
   ],
   "permissions": [
     "core:event:allow-listen",

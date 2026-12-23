@@ -21,6 +21,9 @@ windows-sys = {version="0.61",features= ["Win32_Security_Cryptography", "Win32_F
 anyhow = "1"
 sha2 = "0.10"
 tauri-plugin-opener = "2"
+cpal = "0.17"
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }
+windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_Media_Speech", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader"] }
 
 [profile.release]
 strip = true

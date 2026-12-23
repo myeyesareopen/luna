@@ -1,0 +1,3 @@
+# Voice setup verifies the native archive before Cargo links its import libraries.
+[env]
+SHERPA_ONNX_LIB_DIR = { value = "src-tauri/target/voice-download/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib/lib", relative = true }

@@ -15,6 +15,8 @@ const vertex = `
 attribute vec4 seed;
 uniform float time;
 uniform float density;
+uniform float energy;
+uniform float thinking;
 varying float light;
 varying float heat;
 varying float depth;
@@ -57,7 +59,13 @@ void main(){
  }
  p.xy=mat2(.91,.415,-.415,.91)*p.xy;
  p.xy*=1.+.017*sin(t*1.2);
+ float wave=sin(a*7.+t*11.+b*4.)+.45*cos(a*13.-t*8.);
+ p.xy*=1.+energy*.048*wave;
+ float spin=thinking*(.7*t+.4*p.z);
+ p.xy=mat2(cos(spin),sin(spin),-sin(spin),cos(spin))*p.xy;
+ light*=1.+energy*(.62+wave*.32);
  heat=clamp(.48+p.x*.47-p.y*.66+.1*sin(t+u*3.),0.,1.);
+ heat=mix(heat,.85,thinking*.52);
  depth=.79+p.z*.40;
  gl_Position=vec4(p.xy,0.,1.);
  gl_PointSize=density*((kind>2.5?1.5:1.04)+noise*noise*1.46+step(.988,noise)*2.6);
@@ -81,7 +89,7 @@ void main(){
 export function renderOrb(
   canvas: HTMLCanvasElement,
   large: boolean,
-  state: () => { mood: string; running: boolean; still: boolean },
+  state: () => { mood: string; running: boolean; still: boolean; energy: number },
 ) {
   const renderer = new WebGLRenderer({
     canvas,
@@ -89,7 +97,7 @@ export function renderOrb(
     antialias: false,
     powerPreference: 'low-power',
   });
-  const side = large ? 384 : 224;
+  const side = large ? 640 : 224;
   renderer.setSize(side, side, false);
   renderer.setClearColor(0, 0);
   const scene = new Scene(),
@@ -106,9 +114,18 @@ export function renderOrb(
     for (let i = 0; i < n; i++)
       data.push(i / n, kind === 0 ? (i * 0.61803398875) % 1 : rand(), kind, rand());
   }
-  geo.setAttribute('position', new Float32BufferAttribute(new Float32Array((data.length / 4) * 3), 3));
+  geo.setAttribute(
+    'position',
+    new Float32BufferAttribute(new Float32Array((data.length / 4) * 3), 3),
+  );
   geo.setAttribute('seed', new Float32BufferAttribute(data, 4));
-  const uniforms = { time: { value: 0 }, density: { value: large ? 2.16 : 1.52 }, tint: { value: 0 } };
+  const uniforms = {
+    time: { value: 0 },
+    density: { value: large ? 3.05 : 1.52 },
+    tint: { value: 0 },
+    energy: { value: 0 },
+    thinking: { value: 0 },
+  };
   const mat = new ShaderMaterial({
     vertexShader: vertex,
     fragmentShader: fragment,
@@ -125,14 +142,17 @@ export function renderOrb(
     previous = '';
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   function render(t: number) {
-    const { mood, running, still } = state();
-    const active = mood === 'busy' || mood === 'hover';
+    const { mood, running, still, energy } = state();
+    const active = large || mood === 'busy' || mood === 'hover';
     if (
       running &&
       !document.hidden &&
-      ((!still && !motion.matches && t - last >= 1000 / (active ? 55 : 19) - 2) || previous !== mood)
+      ((!still && !motion.matches && t - last >= 1000 / (active ? 55 : 19) - 2) ||
+        previous !== mood)
     ) {
-      uniforms.time.value += Math.min(0.1, (t - last) / 1000) * (active ? 2.1 : 1);
+      uniforms.time.value += Math.min(0.1, (t - last) / 1000) * (large ? 1.2 : active ? 2.1 : 1);
+      uniforms.energy.value = energy;
+      uniforms.thinking.value = mood === 'thinking' ? 1 : 0;
       uniforms.tint.value = mood === 'wait' ? 1 : mood === 'error' ? 2 : mood === 'done' ? 3 : 0;
       previous = mood;
       last = t;

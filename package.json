@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "voice:setup": "python scripts/voice_setup.py",
+    "voice:test": "npm run voice:setup && cargo test --manifest-path src-tauri/Cargo.toml --release speech:: -- --include-ignored --nocapture",
+    "predev": "npm run voice:setup",
+    "prebuild:desktop": "npm run voice:setup",
     "dev": "vite --port 1420 --strictPort",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",

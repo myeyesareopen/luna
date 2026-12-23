@@ -454,16 +454,24 @@ fn frontend(a: &App, phase: &str) {
     e.phase = phase.into();
     e.update(a, false)
 }
-fn respond(a: &App, chat: &str, text: &str, task: &str, tag: &str) {
+// Return the exact foreground response. Concurrent background messages in the
+// same chat must never be picked up by looking at the last message.
+pub enum Feedback {
+    Say(String),
+    Job(String),
+}
+fn respond(a: &App, chat: &str, text: &str, task: &str, tag: &str) -> Feedback {
     let mut e = state(a);
     e.data.msg(chat, "assistant", text, task, tag);
     e.update(a, true);
+    Feedback::Say(text.into())
 }
-fn report(a: &App, chat: &str, text: &str, task: &str, tag: &str) {
+fn report(a: &App, chat: &str, text: &str, task: &str, tag: &str) -> Feedback {
     let mut e = state(a);
     e.preview.clear();
     e.data.report(chat, text, task, tag);
-    e.update(a, true)
+    e.update(a, true);
+    Feedback::Say(voice::report(text).0)
 }
 async fn select_project(
     a: &App,
@@ -541,7 +549,13 @@ async fn select_project(
     Ok((p, root))
 }
 
-async fn handle(a: &App, chat: &str, request: V, before: Data, rx: &mut Rx<Control>) -> Result<()> {
+async fn handle(
+    a: &App,
+    chat: &str,
+    request: V,
+    before: Data,
+    rx: &mut Rx<Control>,
+) -> Result<Feedback> {
     let text = s(&request["text"]).trim();
     let locked = s(&request["project"]);
     let c = before
@@ -552,8 +566,7 @@ async fn handle(a: &App, chat: &str, request: V, before: Data, rx: &mut Rx<Contr
     if s(&request["mode"]).is_empty() {
         if let (Some(details), Some(last)) = (voice::requested_details(c, text), c.messages.last())
         {
-            respond(a, chat, details, &last.task, &last.tag);
-            return Ok(());
+            return Ok(respond(a, chat, details, &last.task, &last.tag));
         }
     }
     let mut rpc = Rpc::connect().await?;
@@ -596,7 +609,7 @@ async fn handle(a: &App, chat: &str, request: V, before: Data, rx: &mut Rx<Contr
             "你已锁定另一个项目，请先切换项目。"
         );
     }
-    match action {
+    let response = match action {
         "search" => {
             frontend(a, "正在联网查找");
             let thread = rpc.search_thread().await?;
@@ -630,14 +643,13 @@ async fn handle(a: &App, chat: &str, request: V, before: Data, rx: &mut Rx<Contr
             let (model, effort) = model_for(computer);
             let (p, root) = select_project(a, &mut rpc, &request, &decision, text).await?;
             if request["createOnly"] == true {
-                respond(
+                return Ok(respond(
                     a,
                     chat,
                     &format!("已创建「{}」。\n{}", p.name, root),
                     "",
                     "项目",
-                );
-                return Ok(());
+                ));
             }
             ensure!(!matches!(rx.try_recv(), Ok(Control::Stop)), "已停止");
             let title = s(&decision["title"]);
@@ -714,12 +726,14 @@ async fn handle(a: &App, chat: &str, request: V, before: Data, rx: &mut Rx<Contr
                 } else {
                     "新任务"
                 },
-            )
+            );
+            Feedback::Job(k)
         }
         "continue" => {
             ensure!(!c.private, "临时聊天不能继续持久任务");
             continuation(a, key, chat, text, decision["write"] == true)?;
-            respond(a, chat, &voice::acknowledgement(body), key, "继续任务")
+            respond(a, chat, &voice::acknowledgement(body), key, "继续任务");
+            Feedback::Job(key.into())
         }
         "status" => {
             let t = state(a).data.task(key)?.clone();
@@ -801,8 +815,8 @@ async fn handle(a: &App, chat: &str, request: V, before: Data, rx: &mut Rx<Contr
             ensure!(!body.is_empty(), "没有收到有效的回答，请重试。");
             respond(a, chat, body, "", "")
         }
-    }
-    Ok(())
+    };
+    Ok(response)
 }
 
 async fn summarize(a: App, c: Chat) {
@@ -846,6 +860,74 @@ async fn summarize(a: App, c: Chat) {
     }
 }
 
+pub fn current_chat(a: &App) -> String {
+    state(a).data.active.clone()
+}
+
+pub fn spoken_job(a: &App, id: &str) -> Option<String> {
+    let e = state(a);
+    let Some(t) = e.data.tasks.iter().find(|t| t.id == id) else {
+        return Some("请在任务面板查看进度。".into());
+    };
+    if t.approval.is_some() {
+        Some("这项任务需要你批准，请在任务面板确认。".into())
+    } else if t.busy() {
+        None
+    } else {
+        Some(voice::report(&voice::status(t)).0)
+    }
+}
+
+pub fn submit(a: App, v: V, expected: Option<&str>) -> Result<std::sync::mpsc::Receiver<Feedback>> {
+    let text = s(&v["text"]).trim();
+    ensure!(
+        !text.is_empty() && text.len() <= 90000,
+        "消息为空或过长，请分段发送"
+    );
+    let (reply, result) = std::sync::mpsc::channel();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (chat, d) = {
+        let mut e = state(&a);
+        ensure!(!e.controls.contains_key("front"), "我正在回复上一条消息");
+        ensure!(e.vault.is_some() && !e.connecting, "请先连接 Codex");
+        let chat = e.data.active.clone();
+        if let Some(expected) = expected {
+            ensure!(chat == expected, "已切换对话，请重新唤醒");
+            ensure!(
+                !e.data.tasks.iter().any(|t| t.approval.is_some()),
+                "请在任务面板处理待审批请求"
+            );
+        }
+        let d = e.data.clone();
+        e.controls.insert("front".into(), tx);
+        e.phase = "正在思考".into();
+        e.data.msg(&chat, "user", text, "", "");
+        e.update(&a, true);
+        (chat, d)
+    };
+    tauri::async_runtime::spawn(async move {
+        let r = handle(&a, &chat, v, d, &mut rx).await;
+        let c = {
+            let mut e = state(&a);
+            e.phase.clear();
+            e.preview.clear();
+            e.controls.remove("front");
+            let feedback = r.unwrap_or_else(|err| {
+                let issue = voice::issue(&format!("{err:#}"));
+                e.data.msg(&chat, "assistant", &issue, "", "提示");
+                Feedback::Say(issue)
+            });
+            let _ = reply.send(feedback);
+            e.update(&a, true);
+            e.data.chats.iter().find(|x| x.id == chat).cloned()
+        };
+        if let Some(c) = c {
+            summarize(a, c).await
+        }
+    });
+    Ok(result)
+}
+
 async fn dispatch(a: App, op: &str, v: V) -> Result<V> {
     let k = s(&v["id"]);
     let text = s(&v["text"]).trim();
@@ -871,45 +953,7 @@ async fn dispatch(a: App, op: &str, v: V) -> Result<V> {
     }
     match op {
         "send" => {
-            ensure!(
-                !text.is_empty() && text.len() <= 90000,
-                "消息为空或过长，请分段发送"
-            );
-            let (tx, mut rx) = mpsc::unbounded_channel();
-            let (chat, d) = {
-                let mut e = state(&a);
-                ensure!(!e.controls.contains_key("front"), "我正在回复上一条消息");
-                let chat = e.data.active.clone();
-                let d = e.data.clone();
-                e.controls.insert("front".into(), tx);
-                e.phase = "正在思考".into();
-                e.data.msg(&chat, "user", text, "", "");
-                e.update(&a, true);
-                (chat, d)
-            };
-            tauri::async_runtime::spawn(async move {
-                let r = handle(&a, &chat, v, d, &mut rx).await;
-                let c = {
-                    let mut e = state(&a);
-                    e.phase.clear();
-                    e.preview.clear();
-                    e.controls.remove("front");
-                    if let Err(err) = r {
-                        e.data.msg(
-                            &chat,
-                            "assistant",
-                            &voice::issue(&format!("{err:#}")),
-                            "",
-                            "提示",
-                        )
-                    }
-                    e.update(&a, true);
-                    e.data.chats.iter().find(|x| x.id == chat).cloned()
-                };
-                if let Some(c) = c {
-                    summarize(a, c).await
-                }
-            });
+            submit(a, v, None)?;
             return Ok(V::Null);
         }
         "folder" => {

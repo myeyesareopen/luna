@@ -17,6 +17,8 @@
     LockKeyhole,
     MessageSquare,
     Minus,
+    Mic,
+    AudioLines,
     Orbit,
     Plus,
     Power,
@@ -29,6 +31,7 @@
     CircleDashed,
   } from 'lucide-svelte';
   import Orb from './Orb.svelte';
+  import { controlSpeech, watchSpeech, type Speech } from './speech';
   import Rich from './Rich.svelte';
   import { visibleCardRect } from './chatRegion';
   import {
@@ -44,6 +47,8 @@
   } from './api';
   import logo from './luna.svg';
   const orb = getCurrentWindow().label === 'main';
+  let speech = $state<Speech>();
+  const voice = (action: string) => controlSpeech(action).catch(toast);
   let jobID = $state(''),
     job = $derived(!!jobID),
     chatDraft = '',
@@ -105,6 +110,9 @@
   };
 
   let currentJobs = $derived(tasks.filter(busy));
+  $effect(() => {
+    if (!orb) void invoke('speech_project', { project, root }).catch(toast);
+  });
   let approval = $derived(currentJobs.find((t) => t.approval));
 
   let mood = $derived(
@@ -412,6 +420,7 @@
     localStorage.setItem('still', String(still));
   }
   onMount(() => {
+    const stopSpeech = watchSpeech((value) => (speech = value));
     const un = [
       listen('luna-update', refresh),
       listen('panel-open', panelOpen),
@@ -428,10 +437,16 @@
     if (orb) void refresh();
     else {
       sizes.observe(panel);
-      changes.observe(panel, { subtree: true, attributes: true, childList: true, characterData: true });
+      changes.observe(panel, {
+        subtree: true,
+        attributes: true,
+        childList: true,
+        characterData: true,
+      });
       void panelOpen();
     }
     return () => {
+      stopSpeech();
       changes.disconnect();
       sizes.disconnect();
       cancelAnimationFrame(frame);
@@ -446,7 +461,7 @@
   <button
     class={['floating', { animating }]}
     aria-label="打开 Luna"
-    title="Luna · 点击展开，拖动移动"
+    title={speech?.enabled ? 'Luna · ' + speech.message : 'Luna · 点击展开，拖动移动'}
     onclick={orbClick}
     onpointerdown={down}
     onpointermove={move}
@@ -459,6 +474,9 @@
     }}
   >
     <Orb {mood} {still} running={visible} />
+    {#if speech?.enabled}
+      <span class={['mic-light', { offline: speech.phase === 'error' }]}></span>
+    {/if}
     {#if currentJobs.length}<span class={['counter', { waiting: !!approval }]}
         >{approval ? '!' : currentJobs.length}</span
       >{/if}
@@ -471,7 +489,9 @@
   >
     {#if job}
       <header>
-        <button class="icon" aria-label="返回" title="返回" onclick={exitTask}><ChevronLeft /></button>
+        <button class="icon" aria-label="返回" title="返回" onclick={exitTask}
+          ><ChevronLeft /></button
+        >
         <div class="brand" data-tauri-drag-region><b>任务详情</b></div>
         <button
           class="icon"
@@ -482,8 +502,11 @@
             exitTask();
           }}><MessageSquare /></button
         >
-        <button class="icon" aria-label="收起" title="收起，后台继续运行" onclick={() => win('hide')}
-          ><Minus /></button
+        <button
+          class="icon"
+          aria-label="收起"
+          title="收起，后台继续运行"
+          onclick={() => win('hide')}><Minus /></button
         >
       </header>
       {#if task}
@@ -508,7 +531,8 @@
             <summary>执行记录 · {task.progress.length}</summary>
             {#each task.progress as msg}<p class="small">{msg}</p>{/each}
             {#if task.window}<p class="small">
-                上下文约 {Math.round((task.usage / task.window) * 100)}% · {task.usage.toLocaleString()} /
+                上下文约 {Math.round((task.usage / task.window) * 100)}% · {task.usage.toLocaleString()}
+                /
                 {task.window.toLocaleString()}
               </p>{/if}
             <p class="small">{task.thread}</p>
@@ -665,7 +689,9 @@
           </div>
           {#each [{ id: 'tasks', icon: ListChecks }, { id: 'projects', icon: FolderOpen }, { id: 'memory', icon: Brain }, { id: 'settings', icon: Settings2 }] as link}
             <button class="item" onclick={() => page(link.id)}
-              ><link.icon size={18} /><span>{screens[link.id]}</span><ChevronRight size={16} /></button
+              ><link.icon size={18} /><span>{screens[link.id]}</span><ChevronRight
+                size={16}
+              /></button
             >
           {/each}
           <button class="item" onclick={() => changeChat()}
@@ -681,10 +707,14 @@
             ><Power size={17} /><span>退出 Luna</span></button
           >
         {:else if screen === 'history'}
-          <button class="item highlight" onclick={() => changeChat()}><Plus size={16} /> 新对话</button>
+          <button class="item highlight" onclick={() => changeChat()}
+            ><Plus size={16} /> 新对话</button
+          >
           {#each snap.data.chats.filter((c) => !c.private) as c}
             <div class="entry">
-              <button class={['item', { active: c.id === chat?.id }]} onclick={() => changeChat(c.id)}
+              <button
+                class={['item', { active: c.id === chat?.id }]}
+                onclick={() => changeChat(c.id)}
                 ><MessageSquare size={16} /><span
                   >{c.title}<small>{c.messages.length} 条消息</small></span
                 ></button
@@ -743,7 +773,8 @@
                   onclick={() => choose(p, r)}
                   title={r + ' · ' + p.id}
                   ><FolderClosed size={17} /><span
-                    >{p.name} {snap.data.aliases[p.id] || ''}<small>{p.id.slice(-6)} · {r}</small></span
+                    >{p.name}
+                    {snap.data.aliases[p.id] || ''}<small>{p.id.slice(-6)} · {r}</small></span
                   ></button
                 >
                 <button
@@ -785,7 +816,9 @@
             <div class="entry">
               <div class="memory">
                 {mem.text}<small
-                  >{mem.scope ? snap.projects.find((p) => p.id === mem.scope)?.name || '项目' : '个人'} ·
+                  >{mem.scope
+                    ? snap.projects.find((p) => p.id === mem.scope)?.name || '项目'
+                    : '个人'} ·
                   {date(mem.ts)}</small
                 >
               </div>
@@ -798,6 +831,42 @@
             </div>
           {:else}<div class="empty"><Brain size={30} />还没有保存的记忆</div>{/each}
         {:else if screen === 'settings'}
+          <h3>语音对话</h3>
+          <label class="setting">
+            <span class="row"><Mic size={16} />本地唤醒「露娜」</span>
+            <input
+              type="checkbox"
+              checked={speech?.enabled ?? false}
+              onchange={(e) => voice(e.currentTarget.checked ? 'enable' : 'disable')}
+            />
+          </label>
+          <div class="speech-settings">
+            <div class="row">
+              <span role="status" class={{ offline: speech?.phase === 'error' }}
+                >{speech?.message}</span
+              >
+              {#if speech?.origin || speech?.phase === 'loading'}
+                <button class="sub" onclick={() => voice('stop')}
+                  ><Square size={13} />结束语音</button
+                >
+              {:else}
+                <button
+                  class="sub"
+                  title="使用本地合成语音自检，不开麦、不发送消息"
+                  onclick={() => voice('preview')}><AudioLines size={16} />预览并自检</button
+                >
+              {/if}
+            </div>
+            {#if speech?.phase === 'error' && speech.enabled}
+              <button class="sub" onclick={() => voice('retry')}
+                ><RefreshCw size={14} />重新连接麦克风</button
+              >
+            {/if}
+          </div>
+          <p class="small">
+            可直接说“露娜，今天几号”。播完后 10 秒内可继续问，说“结束对话”或按 Ctrl + Shift + M
+            收起。音频只在本机处理，识别出的指令会发给 Codex。预览使用本地示例，不发送消息。
+          </p>
           <h3>外观</h3>
           <label class="setting"
             >卡片不透明度 <input
@@ -833,7 +902,8 @@
             ><RefreshCw size={14} />重新连接</button
           >
           <p class="small">
-            Ctrl + Shift + Space 展开或收起。Esc 收起。Shift + Enter 换行。退出会中断正在执行的任务。
+            Ctrl + Shift + Space 展开或收起。Esc 收起。Shift + Enter
+            换行。退出会中断正在执行的任务。
           </p>
         {/if}
       </section>

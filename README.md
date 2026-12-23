@@ -16,6 +16,18 @@ Windows 10 / 11 桌面助理。双击 `Luna.exe` 后，小球停在屏幕右下�
 - 退出程序会中断活跃工作。重启后对不确定的请求只做核对，不自动重新发送。电脑操作需要本机的 Computer Use 工具可用。其他连接占用该工具时，请等它释放后继续。
 - Luna 不主动显示独立的任务窗口。用户要求打开某个应用、点链接或打开文件夹时，目标应用本身仍可显示窗口。
 
+## 语音对话
+
+右击小球进入「偏好设置」，或右击托盘图标，勾选「本地语音唤醒」。首次安装默认关麦，之后沿用本机上次的选择。小球左下方的绿点表示已开启，橙点表示暂时不可用。无麦克风或设备断开时每 5 秒重试，也可在偏好设置里重新连接。
+
+- 说“露娜帮我看一下今天的天气”即可连着下达指令，也可以只喊“Luna”，等小球移到屏幕中心再说。声控沿用当前对话、锁定的项目以及 Codex 任务和审批流程。审批仍需在任务面板中操作。
+- 球体直径是小球所在显示器短边的 30%。监听和回答时球随音量起伏，等待时双环旋转。覆盖层不接受鼠标或键盘输入。「减少动态效果」会简化这些动画。
+- 回答播完后有 10 秒可以直接追问。说“结束对话”“再见”、按 Ctrl + Shift + M 或用托盘「结束语音」可让小球归位，保留唤醒。说“关闭麦克风”或取消勾选可关闭监听。等待或播放时麦克风已释放，此时用快捷键或托盘退出。退出语音不会撤销已提交的任务。
+- 为避免串音，语音播报只跟随这一轮请求，等待超过 90 秒的任务转到聊天里查看。长答复只读开头，代码和完整内容留在对话中。
+- 没有麦克风也可在「偏好设置」点「预览并自检」、用托盘「预览语音对话」或运行 `.\Luna.exe --voice-preview`。预览使用 Windows 合成的示例语音走本地唤醒、断句、转写、动画和播报，不调用模型、不写聊天记录。需要 Windows 中文语音包和默认播放设备。
+
+唤醒使用 sherpa-onnx 中英文关键词模型，短时音频缓存在内存中，命中后用 Silero VAD 和 SenseVoice 转写。音频不保存、不上传。唤醒后的指令文字和免唤醒追问与键盘输入使用相同的 Codex 服务和历史记录设置。周围人说话也可能被识别，公共环境建议关麦。
+
 ## 对话风格
 
 Luna 默认用一句话给结论，汇报进度时说明已完成的部分和关键缺口。需要你做决定或补充信息时，她会问一个具体问题。明确要求的代码、译文、清单等仍会完整提供。
@@ -47,14 +59,18 @@ DSH 默认读取当前 Windows 用户下的 `.dsh\storages`，也支持 `DSH_HOM
 
 ## 开发
 
-环境需要 Rust MSVC 工具链、Visual Studio C++ Build Tools、Windows SDK、WebView2 和 Node.js。自动安装脚本使用 PowerShell 7（`pwsh.exe`）。项目使用 npm 锁文件和 Cargo.lock。
+环境需要 Windows x64、Rust MSVC 工具链、Visual Studio C++ Build Tools、Windows SDK、WebView2、Node.js 和 Python 3.11+。自动安装脚本使用 PowerShell 7（`pwsh.exe`）。项目使用 npm 锁文件和 Cargo.lock。
 
 ```powershell
 Set-Location F:\luna
 npm.cmd ci
+npm.cmd run voice:setup
+npm.cmd run voice:test
 npm.cmd run check
 npm.cmd run tauri -- dev
 ```
+
+首次开发或发布自动运行 `voice:setup`，用 curl.exe 下载并校验 [sherpa-onnx 发布资源](https://github.com/k2-fsa/sherpa-onnx/releases)，之后复用缓存。清理 Cargo 产物后先重新运行该命令。Python 只在构建时使用。移动程序时请将 `voice-models` 文件夹与 `Luna.exe` 放在一起。缺少语音资源时仍可使用文字聊天。`voice:test` 仅运行本地语音测试，不接入 Codex。
 
 日常更新运行 `npm.cmd run release`。构建和校验成功后，安装脚本会等待对话请求、后台任务和待审批任务结束，让 Luna 保存数据并退出，然后替换项目根目录的 `Luna.exe` 并自动启动。请让发布命令运行到结束。若 Luna 已关闭，更新后也会自动启动。正常对话与记忆会保留，临时对话和未发送的草稿不会保留。
 
@@ -73,6 +89,9 @@ cargo test --release
 | --- | --- |
 | src/App.svelte、src/style.css | 浮球交互、透明消息卡片、管理页和任务详情 |
 | src/particles.ts、src/Orb.svelte | Three.js 粒子着色器、待机动画和无 WebGL 时的降级 |
+| src/SpeechStage.svelte、src/speech.ts | 透明语音窗口动画、音量响应和状态同步 |
+| src-tauri/src/speech/ | 本地唤醒、断句、转写、合成、播放和语音会话 |
+| scripts/voice_setup.py | 下载、校验和安装语音资源 |
 | src-tauri/src/main.rs | 托盘、快捷键、窗口定位和透明区域 |
 | scripts/update.ps1 | 校验安装文件、通知旧进程保存退出、切换版本和验证启动 |
 | src-tauri/src/rpc.rs | 本地 Codex 子进程、请求、事件及审批 |

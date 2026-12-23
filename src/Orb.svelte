@@ -5,9 +5,10 @@
     running?: boolean;
     large?: boolean;
     still?: boolean;
+    energy?: number;
   }
 
-  let { mood = 'idle', running = true, large = false, still = false }: Props = $props();
+  let { mood = 'idle', running = true, large = false, still = false, energy = 0 }: Props = $props();
   let canvas: HTMLCanvasElement = $state()!;
   let fallback = $state(false);
   onMount(() => {
@@ -17,7 +18,7 @@
       .then(({ renderOrb }) => {
         if (!alive) return;
         try {
-          cleanup = renderOrb(canvas, large, () => ({ mood, running, still }));
+          cleanup = renderOrb(canvas, large, () => ({ mood, running, still, energy }));
         } catch (e) {
           fallback = true;
           console.error(e);
@@ -64,6 +65,13 @@
     width: 100%;
     height: 100%;
     inset: 0;
+  }
+  .large .core {
+    box-shadow:
+      inset 0.4vmin 0.5vmin 2.5vmin #64faff80,
+      inset -0.5vmin -0.8vmin 2.5vmin #794bffbd,
+      0 0 2vmin #38d8fe82,
+      0 0 5vmin #3a78fd44;
   }
   .fallback .core:after,
   .fallback .core:before {

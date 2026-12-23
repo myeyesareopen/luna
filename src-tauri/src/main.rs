@@ -3,12 +3,13 @@ mod activity;
 mod engine;
 mod router;
 mod rpc;
+mod speech;
 mod store;
 mod voice;
 use anyhow::{Context, Result};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem},
     tray::TrayIconBuilder,
     AppHandle as App, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl,
     WebviewWindowBuilder,
@@ -17,6 +18,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 static MENU_REQUESTED: AtomicBool = AtomicBool::new(false);
 static EXPANDING: AtomicBool = AtomicBool::new(false);
 const EXIT_FOR_UPDATE: &str = "--exit-for-update=";
+const VOICE_PREVIEW: &str = "--voice-preview";
 fn dock(a: &App, reset: bool) -> Result<()> {
     let orb = a.get_webview_window("main").context("小球不可用")?;
     let screen = orb.primary_monitor()?.context("没有可用屏幕")?;
@@ -102,6 +104,11 @@ fn collapse(a: &App) -> Result<()> {
     if let Some(w) = a.get_webview_window("panel") {
         w.hide()?;
         let _ = w.emit("panel-close", ());
+    }
+    if a.get_webview_window("speech")
+        .is_some_and(|s| s.is_visible().unwrap_or(false))
+    {
+        return Ok(());
     }
     if let Some(w) = a.get_webview_window("main") {
         w.show()?;
@@ -229,6 +236,10 @@ fn main() {
                 }
                 return;
             }
+            if args.iter().any(|arg| arg == VOICE_PREVIEW) {
+                let _ = speech::speech_action(app.clone(), "preview");
+                return;
+            }
             let a = app.clone();
             tauri::async_runtime::spawn(async move {
                 let _ = expand(&a);
@@ -241,16 +252,25 @@ fn main() {
         )
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _, e| {
+                .with_handler(|app, shortcut, e| {
                     if e.state == ShortcutState::Pressed {
-                        toggle(app)
+                        if shortcut.key == tauri_plugin_global_shortcut::Code::KeyM {
+                            let _ = speech::speech_action(app.clone(), "stop");
+                        } else {
+                            toggle(app)
+                        }
                     }
                 })
                 .build(),
         )
         .manage(engine::Shared::default())
+        .manage(speech::Service::default())
         .invoke_handler(tauri::generate_handler![
             engine::api,
+            speech::speech_status,
+            speech::speech_action,
+            speech::speech_project,
+            speech::speech_preview_result,
             window_action,
             chat_region,
             take_menu
@@ -272,9 +292,22 @@ fn main() {
                 None::<&str>,
             )?;
             let manage = MenuItem::with_id(app, "manage", "对话、任务与设置", true, None::<&str>)?;
+            speech::start(app.handle().clone());
+            let mic = CheckMenuItem::with_id(
+                app,
+                "mic",
+                "本地语音唤醒",
+                true,
+                speech::enabled(app.handle()),
+                None::<&str>,
+            )?;
+            app.manage(mic.clone());
+            let demo = MenuItem::with_id(app, "demo", "预览语音对话", true, None::<&str>)?;
+            let end =
+                MenuItem::with_id(app, "end", "结束语音    Ctrl+Shift+M", true, None::<&str>)?;
             let reset = MenuItem::with_id(app, "dock", "回到屏幕右下角", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出 Luna", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &manage, &reset, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &manage, &mic, &demo, &end, &reset, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("Luna 桌面助理")
@@ -282,6 +315,20 @@ fn main() {
                 .on_menu_event(|app, e| match e.id.as_ref() {
                     "toggle" => toggle(app),
                     "manage" => manage_panel(app),
+                    "mic" => {
+                        let action = if speech::enabled(app) {
+                            "disable"
+                        } else {
+                            "enable"
+                        };
+                        let _ = speech::speech_action(app.clone(), action);
+                    }
+                    "demo" => {
+                        let _ = speech::speech_action(app.clone(), "preview");
+                    }
+                    "end" => {
+                        let _ = speech::speech_action(app.clone(), "stop");
+                    }
                     "dock" => {
                         let _ = collapse(app);
                         let _ = dock(app, true);
@@ -292,6 +339,9 @@ fn main() {
                 .build(app)?;
             let _ = app.global_shortcut().register("Ctrl+Shift+Space");
             dock(app.handle(), false)?;
+            if std::env::args_os().any(|arg| arg == VOICE_PREVIEW) {
+                let _ = speech::speech_action(app.handle().clone(), "preview");
+            }
             let a = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let _ = engine::init(a).await;

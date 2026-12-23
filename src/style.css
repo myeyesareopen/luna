@@ -126,6 +126,41 @@ img {
   filter: brightness(1.6);
   transition-duration: 0.14s;
 }
+.mic-light {
+  position: absolute;
+  left: 12px;
+  bottom: 11px;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid #102343;
+  border-radius: 50%;
+  background: #75ffda;
+  box-shadow: 0 0 7px #61fbe3ad;
+}
+.mic-light.offline {
+  background: #ffb56f;
+  box-shadow: none;
+}
+.speech-settings {
+  margin: 0 5px;
+  padding: 5px 8px 5px 12px;
+  background: #5daade0d;
+  border-radius: 12px;
+  color: var(--a);
+  font-size: 13px;
+}
+.speech-settings .row {
+  justify-content: space-between;
+}
+.speech-settings .offline {
+  color: #ffc294;
+}
+.speech-settings button {
+  flex-shrink: 0;
+}
+.setting .row {
+  gap: 8px;
+}
 .counter {
   position: absolute;
   font: bold 10px/17px 'Segoe UI';
