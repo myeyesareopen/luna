@@ -20,6 +20,10 @@ static EXPANDING: AtomicBool = AtomicBool::new(false);
 const EXIT_FOR_UPDATE: &str = "--exit-for-update=";
 const VOICE_PREVIEW: &str = "--voice-preview";
 const ORB_SIZE: f64 = 86.;
+// Leave space for the card shadows outside the visible layout, but inside
+// the native window frame. Match the panel padding in style.css.
+const SHADOW_SPACE: f64 = 8.;
+const FRAME_INSET: f64 = 10.;
 fn dock(a: &App, reset: bool) -> Result<()> {
     if speech::orb_home(a).is_some() {
         return Ok(());
@@ -83,22 +87,25 @@ fn expand(a: &App) -> Result<()> {
     let d = m.scale_factor();
     let home = speech::orb_home(a);
     let (p, size) = home.unwrap_or((orb.outer_position()?, orb.outer_size()?));
-    let w = ((424. * d) as u32).min(r.size.width);
+    let extra = (SHADOW_SPACE * d).round() as u32;
+    let w = ((424. * d) as u32 + 2 * extra).min(r.size.width);
     // Keep the Windows IME toolbar clear of the composer at the lower screen edge.
     let margin = ((92. * d) as u32).min(r.size.height.saturating_sub((475. * d) as u32));
     // Reserve room for the transparent top inset in main.conversation.
     // Keep the composer at the same distance from the bottom on short screens.
-    let h = ((628. * d) as u32).min(r.size.height - margin);
-    let x = (p.x + size.width as i32 - w as i32)
+    let h = ((628. * d) as u32 + extra).min(r.size.height - margin);
+    let x = (p.x + size.width as i32 + extra as i32 - w as i32)
         .clamp(r.position.x, r.position.x + (r.size.width - w) as i32);
-    let y = (p.y + size.height as i32 - h as i32).clamp(
+    let y = (p.y + size.height as i32 + extra as i32 - h as i32).clamp(
         r.position.y,
-        r.position.y + (r.size.height - h - margin) as i32,
+        r.position.y + (r.size.height - h - margin.saturating_sub(extra)) as i32,
     );
     panel.set_position(PhysicalPosition::new(x, y))?;
     panel.set_size(PhysicalSize::new(w, h))?;
-    panel.show()?;
-    panel.set_focus()?;
+    // Tao's visibility flag change rewrites GWL_STYLE, restoring WS_CAPTION
+    // and resetting the region before the first WebView frame. Toggle only
+    // native visibility for this popup, in both directions.
+    set_panel_visible(&panel, true)?;
     if home.is_none() {
         orb.hide()?;
         let _ = orb.emit("panel-close", ());
@@ -108,7 +115,7 @@ fn expand(a: &App) -> Result<()> {
 }
 fn collapse(a: &App) -> Result<()> {
     if let Some(w) = a.get_webview_window("panel") {
-        w.hide()?;
+        set_panel_visible(&w, false)?;
         let _ = w.emit("panel-close", ());
     }
     if speech::orb_home(a).is_some() {
@@ -137,20 +144,67 @@ fn toggle(a: &App) {
         EXPANDING.store(false, Ordering::SeqCst);
     });
 }
-// Empty areas of the chat should not block mouse input to the user's desktop.
-// WebView coordinates are CSS pixels. GDI regions must be in physical pixels.
-#[tauri::command]
-fn chat_region(
-    window: tauri::WebviewWindow,
-    rects: Vec<[f64; 4]>,
-    scale: f64,
-) -> Result<(), String> {
-    use windows_sys::Win32::{Graphics::Gdi::*, UI::WindowsAndMessaging::*};
-    if window.label() != "panel" || rects.len() > 128 {
+fn set_panel_visible(panel: &tauri::WebviewWindow, show: bool) -> Result<()> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsWindowVisible, SetForegroundWindow, ShowWindow, SW_HIDE, SW_SHOW,
+    };
+    let hwnd = panel.hwnd()?.0;
+    if !show {
+        unsafe { ShowWindow(hwnd, SW_HIDE) };
         return Ok(());
     }
-    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0;
-    let scale = scale.clamp(0.25, 8.0);
+    if unsafe { IsWindowVisible(hwnd) } == 0 {
+        // Keep the frame hidden until the first layout is ready.
+        apply_panel_region(panel, PanelRegion::Opening)?;
+        unsafe { ShowWindow(hwnd, SW_SHOW) };
+    }
+    unsafe { SetForegroundWindow(hwnd) };
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum PanelRegion {
+    Opening,
+    Conversation,
+    Management,
+}
+
+#[tauri::command]
+fn chat_region(window: tauri::WebviewWindow, conversation: bool) -> Result<(), String> {
+    if window.label() != "panel" {
+        return Ok(());
+    }
+    let layout = if conversation {
+        PanelRegion::Conversation
+    } else {
+        PanelRegion::Management
+    };
+    apply_panel_region(&window, layout).map_err(|e| e.to_string())
+}
+
+// One continuous hit region. Transparent pixels between messages must still
+// receive wheel input. Only the native window frame is excluded.
+fn panel_bounds(layout: PanelRegion, width: i32, height: i32, scale: f64) -> [i32; 4] {
+    let inset = (FRAME_INSET * scale).ceil() as i32;
+    let top = match layout {
+        PanelRegion::Opening => return [0; 4],
+        PanelRegion::Conversation => (40. * scale).ceil() as i32,
+        PanelRegion::Management => inset,
+    };
+    [
+        inset,
+        top,
+        (width - inset).max(inset),
+        (height - inset).max(top),
+    ]
+}
+
+fn apply_panel_region(window: &tauri::WebviewWindow, layout: PanelRegion) -> Result<()> {
+    use windows_sys::Win32::{Graphics::Gdi::*, UI::WindowsAndMessaging::*};
+    let hwnd = window.hwnd()?.0;
+    // Measure the frame in native pixels independently of WebView zoom. A
+    // stripped WS_CAPTION can still leave painted pixels along all four edges.
+    let scale = window.scale_factor()?;
     // SetWindowRgn owns the region only when the call succeeds.
     unsafe {
         // Tao hides the title bar via WM_NCCALCSIZE, but the native style still
@@ -173,28 +227,52 @@ fn chat_region(
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED,
             );
         }
-        if rects.is_empty() {
-            SetWindowRgn(hwnd, std::ptr::null_mut(), 1);
-            return Ok(());
+        let mut client = windows_sys::Win32::Foundation::RECT::default();
+        if GetClientRect(hwnd, &mut client) == 0 {
+            return Err(std::io::Error::last_os_error().into());
         }
-        let region = CreateRectRgn(0, 0, 0, 0);
+        let [left, top, right, bottom] = panel_bounds(layout, client.right, client.bottom, scale);
+        let region = CreateRectRgn(left, top, right, bottom);
         if region.is_null() {
-            return Err("无法创建窗口区域".into());
-        }
-        for rect in rects {
-            let [l, t, r, b] = rect.map(|val| (val * scale).round() as i32);
-            let area = CreateRectRgn(l, t, r, b);
-            if !area.is_null() {
-                CombineRgn(region, region, area, RGN_OR);
-                DeleteObject(area);
-            }
+            anyhow::bail!("无法创建窗口区域");
         }
         if SetWindowRgn(hwnd, region, 1) == 0 {
             DeleteObject(region);
-            return Err("窗口区域未更新".into());
+            anyhow::bail!("窗口区域未更新");
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+
+    #[test]
+    fn opening_is_hidden_and_chat_has_one_continuous_scrollport() {
+        assert_eq!(panel_bounds(PanelRegion::Opening, 660, 954, 1.5), [0; 4]);
+        assert_eq!(
+            panel_bounds(PanelRegion::Conversation, 660, 954, 1.5),
+            [15, 60, 645, 939]
+        );
+        assert_eq!(
+            panel_bounds(PanelRegion::Management, 660, 954, 1.5),
+            [15, 15, 645, 939]
+        );
+    }
+
+    #[test]
+    fn chat_preserves_gutters_and_excludes_native_frame_at_each_scale() {
+        for dpi in [1.0_f64, 1.25, 1.5, 1.75, 2.0] {
+            let w = (440. * dpi) as i32;
+            let h = (636. * dpi) as i32;
+            let [l, t, r, b] = panel_bounds(PanelRegion::Conversation, w, h, dpi);
+            assert!((10. * dpi..18. * dpi).contains(&(l as f64)));
+            assert_eq!(w - r, l);
+            assert_eq!(h - b, l);
+            assert_eq!(t as f64, 40. * dpi);
+        }
+    }
 }
 #[tauri::command]
 fn take_menu() -> bool {

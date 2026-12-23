@@ -33,7 +33,6 @@
   import SpeechStage from './SpeechStage.svelte';
   import { controlSpeech, watchSpeech, type Speech } from './speech';
   import Rich from './Rich.svelte';
-  import { visibleCardRect } from './chatRegion';
   import {
     api,
     win,
@@ -283,7 +282,6 @@
   function resize() {
     input.style.height = 'auto';
     input.style.height = Math.min(104, input.scrollHeight) + 'px';
-    region();
   }
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape' && !e.isComposing) {
@@ -366,39 +364,21 @@
       progress = false;
     }
   }
-  // Measure only the actual message cards and the input. Preserve the desktop in between.
-  let frame = 0,
-    regionKey = '',
-    panel: HTMLElement = $state()!;
-  function region() {
-    if (orb || !panel || frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      const rects: number[][] = [];
-      if (screen === 'chat' && !job) {
-        if (!feed) return;
-        const viewport = feed.getBoundingClientRect();
-        for (const el of Array.from(panel.querySelectorAll('.bubble,.entrybar,.toast'))) {
-          const rect = visibleCardRect(
-            el.getBoundingClientRect(),
-            viewport.top,
-            el.classList.contains('bubble') ? viewport.bottom : innerHeight,
-          );
-          if (rect) rects.push(rect);
-        }
-        if (!rects.length) return;
-      }
-      const key = JSON.stringify([rects, devicePixelRatio]);
-      if (regionKey === key) return;
-      regionKey = key;
-      void invoke('chat_region', { rects, scale: devicePixelRatio }).catch(() => {
-        regionKey = '';
-      });
-    });
+  // Keep the entire scrollport interactive, including transparent gaps.
+  // Scrolling and streaming new messages never change the native window shape.
+  let panelReady = $state(false);
+  const conversation = $derived(screen === 'chat' && !job);
+  function syncPanelRegion() {
+    if (!orb && visible && panelReady) {
+      void invoke('chat_region', { conversation }).catch(toast);
+    }
   }
+  $effect(syncPanelRegion);
+
   async function panelOpen() {
     visible = true;
     if (orb) return;
+    panelReady = false;
     await refresh();
     const requested = await invoke<boolean>('take_menu');
     if (requested || job || screen !== 'chat') {
@@ -413,8 +393,10 @@
       input?.focus();
       bottom();
     }
-    regionKey = '';
-    region();
+    // The opening region is empty. WebView2 can throttle animation frames
+    // when occluded, so submit this first layout immediately after DOM flush.
+    await tick();
+    panelReady = true;
   }
   function prefs() {
     localStorage.setItem('glass', String(alpha));
@@ -427,37 +409,24 @@
       listen('panel-open', panelOpen),
       listen('panel-close', () => {
         visible = false;
+        panelReady = false;
       }),
     ];
     const storage = () => {
       still = localStorage.getItem('still') === 'true';
     };
     window.addEventListener('storage', storage);
-    const changes = new MutationObserver(region);
-    const sizes = new ResizeObserver(region);
     if (orb) void refresh();
-    else {
-      sizes.observe(panel);
-      changes.observe(panel, {
-        subtree: true,
-        attributes: true,
-        childList: true,
-        characterData: true,
-      });
-      void panelOpen();
-    }
+    else void panelOpen();
     return () => {
       stopSpeech();
-      changes.disconnect();
-      sizes.disconnect();
-      cancelAnimationFrame(frame);
       window.removeEventListener('storage', storage);
       un.forEach(async (p) => (await p)());
     };
   });
 </script>
 
-<svelte:window onkeydown={key} />
+<svelte:window onkeydown={key} onresize={syncPanelRegion} />
 {#if orb}
   <button
     class={['floating', { animating, voicing: !!speech?.origin }]}
@@ -484,8 +453,7 @@
   </button>
 {:else}
   <main
-    bind:this={panel}
-    class={{ job, still, shown: visible, conversation: screen === 'chat' && !job }}
+    class={{ job, still, shown: visible, conversation }}
     style:--opacity={alpha / 100}
   >
     {#if job}
@@ -602,7 +570,7 @@
         </footer>
       {:else}<div class="empty">正在读取任务…</div>{/if}
     {:else if screen === 'chat'}
-      <section class="messages" bind:this={feed} onscroll={region} aria-live="polite">
+      <section class="messages" bind:this={feed} aria-live="polite">
         <div class="stack">
           {#each chat?.messages || [] as m}
             <div class={['message', { user: m.role === 'user' }]}>
