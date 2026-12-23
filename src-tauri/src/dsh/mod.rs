@@ -182,7 +182,7 @@ impl Client {
         };
         let mcp = if self.role == Role::Computer {
             let sandbox = self.wire.launch.scratch.path().join("computer");
-            json!([{"name":"computer","command":self.wire.launch.cli,"args":["--profile","cua-mcp"],
+            json!([{"name":"computer","command":self.wire.launch.cli.program,"args":self.wire.launch.cli.args("cua-mcp"),
                 "env":[{"name":"DSH_HOME","value":sandbox},{"name":"DSH_CUA_WORKSPACE","value":cwd}]}])
         } else {
             json!([])

@@ -1,6 +1,7 @@
 """Install the pinned x64 MSVC libraries and local Luna speech models. Build time only."""
 from pathlib import Path
 import hashlib
+import json
 import shutil
 import subprocess
 import tarfile
@@ -8,6 +9,7 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "src-tauri/target/voice-download"
 MODELS = ROOT / "voice-models"
+resources = []
 ORIGIN = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
 LIB = "sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib"
 KWS = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
@@ -51,6 +53,7 @@ def extract(archive, files):
 
 
 def install_models(tag, model, sha, prefix, files):
+    resources.extend(files)
     def valid():
         return all(digest(MODELS / name) == checksum for name, checksum in files.items())
     if not valid():
@@ -72,6 +75,8 @@ if not all(p.is_file() for p in libs.values()):
     libdir.mkdir(exist_ok=True, parents=True)
     extract(fetch(f"v2.0.4/{LIB}.tar.bz2", "895a0160132486804490370626028fc97eac9c2fa3fcf6284b838ebbe4d15050"), libs)
 for name in names:
+    if name.endswith(".dll"):
+        resources.append(f"v2.0.4/{name}")
     if name.endswith(".dll") and digest(runtime / name) != digest(libdir / name):
         shutil.copyfile(libdir / name, runtime / name)
 
@@ -101,4 +106,7 @@ install_models("tts-models", TTS, "b78e1ac42b852e839cceaafbe88f66806bf5860992d1d
 vad_sha = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
 if digest(MODELS / VAD) != vad_sha:
     shutil.copyfile(fetch("asr-models/" + VAD, vad_sha), MODELS / VAD)
+resources.append(VAD)
+# Only include known model files, never unrelated local files under voice-models.
+(CACHE / "resources.json").write_text(json.dumps(resources), encoding="utf-8")
 print("Local voice models ready.")

@@ -7,6 +7,7 @@ default-run = "luna"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+sha2 = "0.11"
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }

@@ -245,7 +245,11 @@ async fn disconnect_after_submission_requires_review() {
         wire: Transport::from_launch(launcher::Launch {
             child,
             scratch,
-            cli,
+            gateway_key: String::new(),
+            cli: launcher::Cli {
+                program: cli,
+                entry: None,
+            },
         })
         .unwrap(),
         role: Role::Workspace,

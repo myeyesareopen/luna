@@ -6,14 +6,17 @@
   "scripts": {
     "voice:setup": "python scripts/voice_setup.py",
     "voice:test": "npm run voice:setup && cargo test --manifest-path src-tauri/Cargo.toml --release speech:: -- --include-ignored --nocapture",
-    "predev": "npm run voice:setup",
-    "prebuild:desktop": "npm run voice:setup",
+    "dsh:setup": "python scripts/dsh_setup.py",
+    "runtime:setup": "npm run voice:setup && npm run dsh:setup",
+    "predev": "npm run runtime:setup",
+    "prebuild:desktop": "npm run runtime:setup",
     "dev": "vite --port 1420 --strictPort",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "tauri": "tauri",
     "build:desktop": "tauri build --no-bundle",
-    "release": "npm run build:desktop && npm run install:desktop",
+    "bundle:desktop": "python -B scripts/installer.py && tauri bundle --ci -b nsis -c src-tauri/target/installer.json",
+    "release": "npm run build:desktop && npm run bundle:desktop && npm run install:desktop",
     "install:desktop": "powershell.exe -NoProfile -NonInteractive -File scripts/update.ps1"
   },
   "dependencies": {

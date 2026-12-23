@@ -292,6 +292,62 @@ fn protect(input: &[u8], encode: bool) -> Result<Vec<u8>> {
         Ok(bytes)
     }
 }
+const KEY_FILE: &str = "codimixa.key";
+
+fn environment_key() -> Option<String> {
+    std::env::var("CODIMIXA_API_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+}
+
+pub fn key_source() -> &'static str {
+    if environment_key().is_some() {
+        "environment"
+    } else if home().join(KEY_FILE).is_file() {
+        "local"
+    } else {
+        "missing"
+    }
+}
+
+pub fn gateway_key() -> Result<String> {
+    if let Some(key) = environment_key() {
+        return Ok(key);
+    }
+    let bytes =
+        std::fs::read(home().join(KEY_FILE)).context("请在偏好设置中填写 Codimixa API Key")?;
+    let plain = protect(&bytes, false).context("无法读取本机密钥，请在偏好设置重新填写")?;
+    String::from_utf8(plain).map_err(|_| anyhow::anyhow!("保存的密钥无效"))
+}
+
+pub fn save_gateway_key(key: &str) -> Result<()> {
+    ensure!(
+        environment_key().is_none(),
+        "当前使用 CODIMIXA_API_KEY 环境变量"
+    );
+    store_key(&home(), key)
+}
+
+fn store_key(dir: &Path, key: &str) -> Result<()> {
+    use std::io::Write;
+    let path = dir.join(KEY_FILE);
+    if key.is_empty() {
+        if path.is_file() {
+            std::fs::remove_file(path)?;
+        }
+        return Ok(());
+    }
+    ensure!(
+        (8..=4096).contains(&key.len()) && key.bytes().all(|c| c.is_ascii_graphic()),
+        "请检查 API Key 是否完整，不能包含空格或换行"
+    );
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(&protect(key.as_bytes(), true)?)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
 pub struct Vault {
     db: Connection,
     pub key: String,
@@ -448,6 +504,20 @@ mod tests {
             "local"
         );
         assert_eq!(std::fs::read(db).unwrap(), original);
+    }
+    #[test]
+    fn local_key_is_encrypted_and_removable() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(KEY_FILE);
+        assert!(store_key(root.path(), "a\nb").is_err());
+        for sample in ["luna-demo-credential", "replacement-credential"] {
+            store_key(root.path(), sample).unwrap();
+            let cipher = std::fs::read(&path).unwrap();
+            assert!(!cipher.windows(sample.len()).any(|x| x == sample.as_bytes()));
+            assert_eq!(protect(&cipher, false).unwrap(), sample.as_bytes());
+        }
+        store_key(root.path(), "").unwrap();
+        assert!(!path.exists());
     }
     #[test]
     fn private_data() {

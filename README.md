@@ -4,10 +4,11 @@ Windows 10 / 11 桌面助理。双击 `Luna.exe` 后，小球停在屏幕右下�
 
 ## 初次运行
 
-1. 安装 DSH。已验证 Windows 桌面版附带的 `dsh.cmd` 0.3.0-rc.4。也可以单独安装兼容 ACP v1 的 CLI。使用 npm 版本前，请先确认 Node 版本符合该包的 engines 要求。
-2. 在 Windows 用户环境变量中配置 `CODIMIXA_API_KEY`，重新启动 Luna。密钥不写入仓库、启动参数或聊天。Luna 固定使用 `https://api.codimixa.com/v1` 的 Responses 接口。
-3. 在偏好设置查看 ACP 状态。Luna 优先使用 `LUNA_DSH_PATH` 指定的绝对路径，其次使用本机 DSH 桌面安装自带的 CLI 和 PATH 内的 `dsh.exe` 或 `dsh.cmd`。启动只验证会话协议及模型配置，首次请求才会验证网关凭据和额度。
-4. 网页读取可直接使用公开 URL。通用搜索由 DSH 的 DeepSeek Search 服务提供，独立环境需要另外配置 `DEEPSEEK_API_KEY`。电脑操作需要当前系统和 DSH 支持 `cua-mcp`，按 DSH 提示批准应用访问。
+1. 在 Windows 10 / 11 x64 运行 `Luna_0.1.0_x64-setup.exe`，按向导为当前用户安装。安装包包含 DSH CLI 0.3.0-rc.4、Node.js 24.24.0、语音模型和 WebView2 离线安装程序。无需另装 DSH 桌面端、Node.js、npm 或 Python，无需改系统 PATH。
+2. 已设置 `CODIMIXA_API_KEY` 的用户可直接打开 Luna。新电脑在「偏好设置」填写自己的 Codimixa API Key，点击「保存并连接」。密钥由 Windows DPAPI 加密后保存在当前用户的 `%LOCALAPPDATA%\Luna\codimixa.key`，同一 Windows 用户下的 Luna 档案共用，可在设置中替换或移除。环境变量优先。安装包不携带用户密钥、历史或免费额度。
+3. Luna 使用 `https://api.codimixa.com/v1` 的 Responses 接口。模型调用需要联网。ACP 就绪表示本地握手成功，首次请求才会验证网关凭据和额度。
+4. 网页读取可直接使用公开 URL。通用搜索需要另外配置 `DEEPSEEK_API_KEY`。电脑操作通过内置 DSH 的 `cua-mcp` 访问当前 Windows 桌面，按提示授权。独立运行环境仅隔离依赖和会话目录，电脑操作会影响真实桌面。
+5. 默认从 `Luna.exe` 旁的 `dsh-runtime` 加载版本匹配的运行时，主会话和电脑控制都使用同一个私有 Node。内置文件损坏时请重新安装。仅在需要自行管理兼容 CLI 时设置 `LUNA_DSH_PATH` 为绝对路径，设置后会覆盖内置运行时。
 
 ## 使用
 
@@ -72,17 +73,17 @@ Luna 使用 `dsh --profile acp` 和内嵌配置，经标准输入输出发送 JS
 ```powershell
 Set-Location F:\luna
 npm.cmd ci
-npm.cmd run voice:setup
+npm.cmd run runtime:setup
 npm.cmd run voice:test
 npm.cmd run check
 npm.cmd run tauri -- dev
 ```
 
-首次开发或发布自动运行 `voice:setup`，用 curl.exe 下载并校验 [sherpa-onnx 发布资源](https://github.com/k2-fsa/sherpa-onnx/releases)，之后复用缓存。清理 Cargo 产物后先重新运行该命令。Python 只在构建时使用。移动程序时请将 `voice-models` 文件夹与 `Luna.exe` 放在一起。缺少语音资源时仍可使用文字聊天。`voice:test` 仅运行本地语音测试，不接入 DSH。
+首次开发或发布会运行 `runtime:setup`。语音资产和 Node.js 下载后做 SHA256 校验。DSH 依赖使用 `scripts/dsh/package-lock.json` 锁定，`npm ci` 禁用生命周期脚本，成品保留第三方许可文件。运行时目录由版本清单摘要决定，新版本在临时目录就绪后才安装，已安装版本可在更新时继续工作。清理 Cargo 产物后先重新运行准备命令。Python 仅在构建时使用。首次构建安装包还需联网获取 NSIS 和微软 WebView2 安装资源。发布前预留足够磁盘空间。
 
-日常更新运行 `npm.cmd run release`。构建和校验成功后，安装脚本会等待对话请求、后台任务和待审批任务结束，让 Luna 保存数据并退出，然后替换项目根目录的 `Luna.exe` 并自动启动。请让发布命令运行到结束。若 Luna 已关闭，更新后也会自动启动。正常对话与记忆会保留，临时对话和未发送的草稿不会保留。
+日常更新运行 `npm.cmd run release`，生成 `src-tauri/target/release/bundle/nsis/Luna_0.1.0_x64-setup.exe` 并更新根目录的开发副本。分发只需这一个安装程序。构建和校验成功后，安装脚本会等待对话请求、后台任务和待审批任务结束，让 Luna 保存数据并退出，然后替换项目根目录的 `Luna.exe` 并自动启动。请让发布命令运行到结束。若 Luna 已关闭，更新后也会自动启动。正常对话与记忆会保留，临时对话和未发送的草稿不会保留。
 
-只编译时用 `npm.cmd run build:desktop`，产物位于 `src-tauri\target\release\luna.exe`。重新安装已构建的版本可用 `npm.cmd run install:desktop`。更新前的版本备份在 `src-tauri\target\Luna-previous.exe`。
+只编译时用 `npm.cmd run build:desktop`，产物位于 `src-tauri\target\release\luna.exe`。使用 `npm.cmd run bundle:desktop` 将已构建的版本及准备好的资源打包。手动移动开发副本时，需同时保留 `dsh-runtime` 对应版本目录和 `voice-models`。重新安装已构建的版本可用 `npm.cmd run install:desktop`。更新前的版本备份在 `src-tauri\target\Luna-previous.exe`。
 
 ```powershell
 Set-Location F:\luna\src-tauri
@@ -99,6 +100,7 @@ cargo test --release
 | src/particles.ts、src/Orb.svelte | Three.js 粒子着色器、待机动画和无 WebGL 时的降级 |
 | src/SpeechStage.svelte、src/orbMotion.ts、src/speech.ts | 小球原地缩放、音量平滑和语音状态同步 |
 | src-tauri/src/speech/ | 本地唤醒、断句、转写、合成、播放和语音会话 |
+| scripts/dsh_setup.py、scripts/installer.py | 内置运行时版本锁定、完整性检查与 Windows 安装资源清单 |
 | scripts/voice_setup.py | 下载、校验和安装语音资源 |
 | src-tauri/src/main.rs | 托盘、快捷键、窗口定位和透明区域 |
 | scripts/update.ps1 | 校验安装文件、通知旧进程保存退出、切换版本和验证启动 |

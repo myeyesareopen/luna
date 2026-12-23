@@ -156,7 +156,7 @@ pub fn issue(raw: &str) -> String {
     {
         "连接中断了，执行结果还不确定。请先核对记录，避免重复操作。".into()
     } else if lower.contains("codimixa_api_key") || lower.contains("not authenticated") {
-        "请检查 CODIMIXA_API_KEY，再重新连接。".into()
+        "请检查偏好设置中的 Codimixa 密钥或 CODIMIXA_API_KEY 环境变量，再重新连接。".into()
     } else if lower.contains("账号不支持") {
         "当前账号无法使用这项任务所需的模型，任务尚未开始。".into()
     } else {

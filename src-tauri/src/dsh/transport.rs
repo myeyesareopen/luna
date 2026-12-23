@@ -17,12 +17,11 @@ pub(super) struct Transport {
     seq: u64,
 }
 
-pub(super) fn redact(mut line: String) -> String {
-    for name in ["CODIMIXA_API_KEY", "DEEPSEEK_API_KEY"] {
-        if let Ok(value) = std::env::var(name) {
-            if !value.is_empty() {
-                line = line.replace(&value, "[已隐藏]");
-            }
+fn redact(mut line: String, gateway_key: &str) -> String {
+    let search = std::env::var("DEEPSEEK_API_KEY").unwrap_or_default();
+    for key in [gateway_key, &search] {
+        if !key.is_empty() {
+            line = line.replace(key, "[已隐藏]");
         }
     }
     line
@@ -65,7 +64,8 @@ impl Transport {
             .next_line()
             .await?
             .context("DSH 连接中断，请检查版本和配置")?;
-        let frame: V = serde_json::from_str(&redact(l)).context("DSH 输出不是有效的 ACP 消息")?;
+        let frame: V = serde_json::from_str(&redact(l, &self.launch.gateway_key))
+            .context("DSH 输出不是有效的 ACP 消息")?;
         ensure!(frame["jsonrpc"] == "2.0", "不支持的 DSH 协议");
         Ok(frame)
     }

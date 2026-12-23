@@ -49,6 +49,7 @@ export type Snapshot = {
   connecting: boolean;
   error: string;
   models: string[];
+  keySource: 'environment' | 'local' | 'missing';
   searchKey: boolean;
 };
 export const api = <T = unknown>(op: string, args: Record<string, unknown> = {}) =>

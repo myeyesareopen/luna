@@ -1,6 +1,6 @@
 use super::Role;
 use crate::store::home;
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -8,31 +8,70 @@ use std::{
 };
 use tokio::process::{Child, Command};
 
-pub fn cli() -> Result<PathBuf> {
-    if let Some(p) = env::var_os("LUNA_DSH_PATH") {
-        let p = PathBuf::from(p);
+const RUNTIME: &str = env!("LUNA_DSH_DIR");
+const ENTRY: &str = "node_modules/@deepseek-ai/dsh/lib/bin.js";
+
+pub struct Cli {
+    pub program: PathBuf,
+    pub entry: Option<PathBuf>,
+}
+
+impl Cli {
+    fn bundled(dir: &Path) -> Result<Self> {
+        let root = dir.join(RUNTIME);
+        let program = root.join("node.exe");
+        let entry = root.join(ENTRY);
         ensure!(
-            p.is_absolute() && p.is_file(),
-            "LUNA_DSH_PATH 必须指向有效的 DSH CLI 绝对路径"
+            program.is_file() && entry.is_file() && root.join("manifest.json").is_file(),
+            "Luna 内置的 DSH 运行环境不完整，请重新安装 Luna。"
         );
-        return Ok(p);
+        Ok(Self {
+            program,
+            entry: Some(entry),
+        })
     }
-    let installed = PathBuf::from(env::var_os("LOCALAPPDATA").context("缺少 LOCALAPPDATA")?)
-        .join(r"Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd");
-    if installed.is_file() {
-        return Ok(installed);
-    }
-    if let Some(paths) = env::var_os("PATH") {
-        for dir in env::split_paths(&paths).filter(|p| p.is_absolute()) {
-            for name in ["dsh.exe", "dsh.cmd"] {
-                let p = dir.join(name);
-                if p.is_file() {
-                    return Ok(p);
-                }
+
+    fn locate() -> Result<Self> {
+        if let Some(p) = env::var_os("LUNA_DSH_PATH").filter(|p| !p.is_empty()) {
+            let program = PathBuf::from(p);
+            ensure!(
+                program.is_absolute() && program.is_file(),
+                "LUNA_DSH_PATH 必须指向有效的 DSH CLI 绝对路径"
+            );
+            return Ok(Self {
+                program,
+                entry: None,
+            });
+        }
+        let exe = env::current_exe()?;
+        let dir = exe.parent().context("找不到 Luna 安装目录")?;
+        if dir.join("dsh-runtime").exists() {
+            return Self::bundled(dir);
+        }
+        // Only Cargo's standard output directories use the source tree's copy.
+        let target = if dir.ends_with("deps") {
+            dir.parent().unwrap_or(dir)
+        } else {
+            dir
+        };
+        if target.ends_with("src-tauri/target/release")
+            || target.ends_with("src-tauri/target/debug")
+        {
+            if let Some(repo) = target.ancestors().nth(3) {
+                return Self::bundled(repo);
             }
         }
+        Self::bundled(dir)
     }
-    bail!("未找到 DeepSeek Harness CLI。请安装 DSH 或设置 LUNA_DSH_PATH。")
+
+    pub fn args(&self, profile: &str) -> Vec<String> {
+        let mut args = Vec::new();
+        if let Some(entry) = &self.entry {
+            args.push(entry.to_string_lossy().into_owned());
+        }
+        args.extend(["--profile".to_string(), profile.to_string()]);
+        args
+    }
 }
 
 pub fn physical(path: &str) -> Result<String> {
@@ -75,8 +114,8 @@ pub fn config(role: Role) -> String {
 
 // Never inherit unrelated API keys, proxy credentials or caller profile overrides.
 // DSH's own shell executor scrubs secrets from the environment of model tools.
-fn command(cli: &Path, role: Role, dir: &Path, cwd: &Path) -> Command {
-    let mut cmd = Command::new(cli);
+fn command(cli: &Cli, role: Role, dir: &Path, cwd: &Path) -> Command {
+    let mut cmd = Command::new(&cli.program);
     cmd.env_clear();
     for var in [
         "SystemRoot",
@@ -103,10 +142,21 @@ fn command(cli: &Path, role: Role, dir: &Path, cwd: &Path) -> Command {
         "NUMBER_OF_PROCESSORS",
         "ALLUSERSPROFILE",
         "PSModulePath",
-        "CODIMIXA_API_KEY",
     ] {
         if let Some(value) = env::var_os(var) {
             cmd.env(var, value);
+        }
+    }
+    if cli.entry.is_some() {
+        let path = env::var_os("PATH").unwrap_or_default();
+        let dirs = cli
+            .program
+            .parent()
+            .into_iter()
+            .map(Path::to_path_buf)
+            .chain(env::split_paths(&path));
+        if let Ok(value) = env::join_paths(dirs) {
+            cmd.env("PATH", value);
         }
     }
     if role == Role::Search {
@@ -129,15 +179,13 @@ fn command(cli: &Path, role: Role, dir: &Path, cwd: &Path) -> Command {
 pub struct Launch {
     pub child: Child,
     pub scratch: tempfile::TempDir,
-    pub cli: PathBuf,
+    pub cli: Cli,
+    pub gateway_key: String,
 }
 
 pub fn launch(role: Role, dir: Option<&Path>) -> Result<Launch> {
-    let cli = cli()?;
-    ensure!(
-        env::var("CODIMIXA_API_KEY").is_ok_and(|v| !v.trim().is_empty()),
-        "缺少 CODIMIXA_API_KEY，请配置环境变量后重启 Luna"
-    );
+    let cli = Cli::locate()?;
+    let gateway_key = crate::store::gateway_key()?;
     let transient = home().join("transient");
     fs::create_dir_all(&transient)?;
     let scratch = tempfile::Builder::new()
@@ -151,13 +199,16 @@ pub fn launch(role: Role, dir: Option<&Path>) -> Result<Launch> {
     fs::create_dir(cwd.join("empty"))?;
     fs::write(cwd.join("luna.yml"), config(role))?;
     let child = command(&cli, role, dir, cwd)
-        .args(["--profile", "acp", "--patch", "luna.yml"])
+        .env("CODIMIXA_API_KEY", &gateway_key)
+        .args(cli.args("acp"))
+        .args(["--patch", "luna.yml"])
         .spawn()
         .context("无法启动 DSH CLI")?;
     Ok(Launch {
         child,
         scratch,
         cli,
+        gateway_key,
     })
 }
 
@@ -172,6 +223,33 @@ pub fn clean_transient() {
             {
                 let _ = fs::remove_dir_all(item.path());
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn both_profiles_use_the_same_private_runtime() {
+        let dir = tempfile::Builder::new()
+            .prefix("Luna 安装 ")
+            .tempdir()
+            .unwrap();
+        let root = dir.path().join(RUNTIME);
+        let entry = root.join(ENTRY);
+        fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        fs::write(&entry, "").unwrap();
+        fs::write(root.join("node.exe"), "").unwrap();
+        assert!(Cli::bundled(dir.path()).is_err());
+        fs::write(root.join("manifest.json"), "{}").unwrap();
+        let cli = Cli::bundled(dir.path()).unwrap();
+        assert_eq!(cli.program, root.join("node.exe"));
+        for profile in ["acp", "cua-mcp"] {
+            assert_eq!(
+                cli.args(profile),
+                [entry.to_str().unwrap(), "--profile", profile]
+            );
         }
     }
 }

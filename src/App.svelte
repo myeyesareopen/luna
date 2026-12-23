@@ -60,6 +60,7 @@
     connecting: true,
     error: '',
     models: [],
+    keySource: 'missing',
     searchKey: false,
     profiles: [],
     profile: null,
@@ -76,6 +77,7 @@
     text = $state(''),
     filter = $state(''),
     name = $state(''),
+    apiKey = $state(''),
     folderPath = $state(''),
     alert = $state(''),
     confirm = $state(''),
@@ -201,6 +203,7 @@
     }
   }
   async function page(to: string) {
+    apiKey = '';
     screen = to;
     filter = '';
     confirm = '';
@@ -613,9 +616,15 @@
           {/if}
           {#if snap.error}
             <div class="message">
-              <button class="bubble request" onclick={() => run('init')}
-                >{snap.error} 点这里重试。</button
-              >
+              {#if snap.ready && snap.keySource === 'missing'}
+                <button class="bubble request" onclick={() => page('settings')}
+                  >点这里设置 Codimixa API Key，开始使用 Luna。</button
+                >
+              {:else}
+                <button class="bubble request" onclick={() => run('init')}
+                  >{snap.error} 点这里重试。</button
+                >
+              {/if}
             </div>
           {/if}
         </div>
@@ -841,6 +850,44 @@
             {snap.connecting ? '正在连接…' : snap.models.length ? 'ACP 已就绪' : '未连接'} · Codimixa
           </p>
           <p class="small">deepseek-v4.1-flash · 路由 low · 工作 xhigh</p>
+          {#if snap.keySource === 'environment'}
+            <p class="small">正在使用环境变量 CODIMIXA_API_KEY。</p>
+          {:else}
+            <p class="small">密钥由 Windows 加密保存在本机，此用户的所有 Luna 档案共用。</p>
+            <input
+              class="field"
+              type="password"
+              aria-label="Codimixa API Key"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder={snap.keySource === 'local'
+                ? '已保存，输入新密钥可替换'
+                : '填写 Codimixa API Key'}
+              bind:value={apiKey}
+            />
+            <div class="row">
+              <button
+                class="sub"
+                disabled={snap.connecting || !snap.ready || !apiKey.trim()}
+                onclick={async () => {
+                  if (await run('saveKey', { text: apiKey.trim() })) apiKey = '';
+                }}>保存并连接</button
+              >
+              {#if snap.keySource === 'local'}
+                <button
+                  class="sub"
+                  disabled={snap.connecting}
+                  onclick={async () => {
+                    if (confirm !== 'removeKey') {
+                      confirm = 'removeKey';
+                      return;
+                    }
+                    if (await run('removeKey')) apiKey = confirm = '';
+                  }}>{confirm === 'removeKey' ? '确认移除' : '移除本机密钥'}</button
+                >
+              {/if}
+            </div>
+          {/if}
           <p class="small">
             {snap.searchKey
               ? '已配置网页搜索凭据'

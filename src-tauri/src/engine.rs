@@ -61,7 +61,7 @@ impl Engine {
     }
     fn snapshot(&self) -> V {
         let search_key = std::env::var("DEEPSEEK_API_KEY").is_ok_and(|v| !v.trim().is_empty());
-        json!({"searchKey": search_key, "data":self.data,"projects":self.data.projects,"profiles":self.profiles,"profile":self.vault.as_ref().map(|v|&v.key),"models":self.models,"error":self.error,"ready":self.vault.is_some(),"connecting":self.connecting,"phase":self.phase,"preview":self.preview})
+        json!({"keySource":key_source(),"searchKey": search_key, "data":self.data,"projects":self.data.projects,"profiles":self.profiles,"profile":self.vault.as_ref().map(|v|&v.key),"models":self.models,"error":self.error,"ready":self.vault.is_some(),"connecting":self.connecting,"phase":self.phase,"preview":self.preview})
     }
 }
 /// Wait for foreground requests, queued jobs and pending approvals. An idle
@@ -136,10 +136,10 @@ mod update_tests {
 }
 
 pub async fn init(app: App) -> Result<()> {
-    load(app, None).await
+    load(app, None, None).await
 }
 
-async fn load(app: App, selection: Option<&str>) -> Result<()> {
+async fn load(app: App, selection: Option<&str>, key: Option<&str>) -> Result<()> {
     let old = {
         let mut e = state(&app);
         ensure!(
@@ -148,6 +148,10 @@ async fn load(app: App, selection: Option<&str>) -> Result<()> {
         );
         if let Some(v) = e.vault.as_ref() {
             v.save(&e.data)?;
+        }
+        if let Some(key) = key {
+            ensure!(e.vault.is_some() && !e.warming, "请等初始化完成后再保存");
+            save_gateway_key(key)?;
         }
         if e.vault.is_none() {
             clean_transient();
@@ -1092,7 +1096,12 @@ async fn dispatch(a: App, op: &str, v: V) -> Result<V> {
         return Ok(state(&a).snapshot());
     }
     if op == "init" || op == "profile" {
-        load(a, (op == "profile").then_some(k)).await?;
+        load(a, (op == "profile").then_some(k), None).await?;
+        return Ok(V::Null);
+    }
+    if matches!(op, "saveKey" | "removeKey") {
+        ensure!(op == "removeKey" || !text.is_empty(), "请填写 API Key");
+        load(a, None, Some(if op == "removeKey" { "" } else { text })).await?;
         return Ok(V::Null);
     }
     if op == "link" {
