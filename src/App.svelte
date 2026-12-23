@@ -1,0 +1,843 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import { listen } from '@tauri-apps/api/event';
+  import { invoke } from '@tauri-apps/api/core';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
+  import {
+    ArrowUp,
+    ArrowUpRight,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
+    Copy,
+    FolderClosed,
+    FolderOpen,
+    History,
+    ListChecks,
+    LockKeyhole,
+    MessageSquare,
+    Minus,
+    Orbit,
+    Plus,
+    Power,
+    RefreshCw,
+    Search,
+    Settings2,
+    Square,
+    Trash2,
+    Brain,
+    CircleDashed,
+  } from 'lucide-svelte';
+  import Orb from './Orb.svelte';
+  import Rich from './Rich.svelte';
+  import { visibleCardRect } from './chatRegion';
+  import {
+    api,
+    win,
+    date,
+    labels,
+    busy,
+    type Snapshot,
+    type Task,
+    type Chat,
+    type Project,
+  } from './api';
+  import logo from './luna.svg';
+  const orb = getCurrentWindow().label === 'main';
+  let jobID = $state(''),
+    job = $derived(!!jobID),
+    chatDraft = '',
+    origin = 'chat';
+  const drafts: Record<string, string> = {};
+  let snap: Snapshot = $state({
+    ready: false,
+    phase: '',
+    preview: '',
+    connecting: true,
+    error: '',
+    models: [],
+    projects: [],
+    data: { active: '', chats: [], tasks: [], aliases: {}, memories: [] },
+  });
+  let chat: Chat | undefined = $derived(snap.data.chats.find((c) => c.id === snap.data.active)),
+    tasks: Task[] = $derived(snap.data.tasks),
+    task: Task | undefined = $derived(tasks.find((t) => t.id === jobID)),
+    selected: Project | undefined = $derived(snap.projects.find((p) => p.id === project));
+  let screen = $state('chat'),
+    project = $state(''),
+    root = $state(''),
+    text = $state(''),
+    filter = $state(''),
+    name = $state(''),
+    alert = $state(''),
+    confirm = $state(''),
+    copyID = $state(''),
+    alias = $state('');
+  let visible = $state(true),
+    hover = $state(false),
+    moving = false,
+    sending = $state(false),
+    allowWrite = $state(false),
+    animating = $state(false);
+  let input: HTMLTextAreaElement = $state()!,
+    feed: HTMLElement = $state()!,
+    previous = $state(''),
+    progress = $state(false);
+  let alpha = $state(Number(localStorage.getItem('glass') || 95)),
+    still = $state(localStorage.getItem('still') === 'true');
+  let previousCount = -1,
+    lastSignal = $state(''),
+    signalTimer: number,
+    toastTimer: number;
+  let recent: { id: string; title: string; ts: number; model: string }[] = $state([]);
+  let pos: { x: number; y: number } | undefined = $state(),
+    fetching = false,
+    pending = false;
+  const screens: Record<string, string> = {
+    history: '对话记录',
+    tasks: '任务列表',
+    memory: '记忆',
+    settings: '偏好设置',
+    projects: '选择项目',
+    create: '新建项目',
+    threads: 'Codex 会话',
+    overview: '更多',
+  };
+
+  let currentJobs = $derived(tasks.filter(busy));
+  let approval = $derived(currentJobs.find((t) => t.approval));
+
+  let mood = $derived(
+    currentJobs.some((t) => t.approval)
+      ? 'wait'
+      : snap.phase || currentJobs.length
+        ? 'busy'
+        : snap.error
+          ? 'error'
+          : lastSignal || (hover ? 'hover' : 'idle'),
+  );
+  $effect(() => {
+    if (task && previous !== task.id) {
+      previous = task.id;
+      allowWrite = task.write;
+    }
+  });
+  function toast(message: unknown) {
+    alert = String(message);
+    clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => (alert = ''), 5500);
+  }
+  async function refresh() {
+    if (fetching) {
+      pending = true;
+      return;
+    }
+    fetching = true;
+    try {
+      const next = await api<Snapshot>('state');
+      const n = next.data.tasks.filter(busy).length;
+      if (n < previousCount) {
+        lastSignal = next.data.tasks.some((t) => t.status === 'failed') ? 'error' : 'done';
+        clearTimeout(signalTimer);
+        signalTimer = window.setTimeout(() => (lastSignal = ''), 4500);
+      }
+      previousCount = n;
+      const ch = next.data.chats.find((c) => c.id === next.data.active);
+      const scroll =
+        ch?.id !== chat?.id ||
+        ((ch?.messages.length !== chat?.messages.length ||
+          ch?.messages.at(-1)?.text !== chat?.messages.at(-1)?.text ||
+          !!next.preview) &&
+          (!feed ||
+            feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90 ||
+            ch?.messages.at(-1)?.role === 'user'));
+      snap = next;
+      if (project && !snap.projects.some((p) => p.id === project)) {
+        project = '';
+        root = '';
+      }
+      if (scroll) {
+        await tick();
+        bottom();
+      }
+    } catch (e) {
+      toast(e);
+    } finally {
+      fetching = false;
+      if (pending) {
+        pending = false;
+        void refresh();
+      }
+    }
+  }
+  function bottom() {
+    if (feed) feed.scrollTop = feed.scrollHeight;
+  }
+  async function run(op: string, args: Record<string, unknown> = {}) {
+    try {
+      await api(op, args);
+      await refresh();
+      return true;
+    } catch (e) {
+      toast(e);
+      return false;
+    }
+  }
+  async function page(to: string) {
+    screen = to;
+    filter = '';
+    confirm = '';
+    alias = snap.data.aliases[project] || '';
+    await tick();
+    if (screen === 'chat') {
+      bottom();
+      input?.focus();
+      if (input) resize();
+    }
+  }
+  async function viewTask(id: string) {
+    if (!job) {
+      origin = screen;
+      chatDraft = text;
+    } else {
+      drafts[jobID] = text;
+    }
+    jobID = id;
+    text = drafts[id] || '';
+    previous = '';
+    await tick();
+    if (input) resize();
+  }
+  async function exitTask() {
+    drafts[jobID] = text;
+    jobID = '';
+    text = chatDraft;
+    previous = '';
+    await page(origin);
+    if (input) resize();
+  }
+  async function importThread(id: string) {
+    try {
+      const taskID = await api<string>('import', { id, project, root });
+      await refresh();
+      await viewTask(taskID);
+    } catch (e) {
+      toast(e);
+    }
+  }
+  async function send() {
+    if (sending || !text.trim() || (!job && snap.phase) || !snap.ready) return;
+    sending = true;
+    const content = text;
+    if (
+      await run(job ? 'continue' : 'send', {
+        id: jobID,
+        text: content,
+        project,
+        root,
+        write: allowWrite,
+      })
+    ) {
+      if (text === content) text = '';
+      if (input) input.style.height = '';
+    }
+    sending = false;
+    input?.focus();
+  }
+  async function create() {
+    if (
+      name.trim() &&
+      (await run('send', {
+        text: '新建项目「' + name.trim() + '」',
+        mode: 'new_project',
+        createOnly: true,
+        name: name.trim(),
+      }))
+    ) {
+      name = '';
+      choose();
+      await page('chat');
+    }
+  }
+  async function changeChat(id = '', priv = false) {
+    if (await run(id ? 'switch' : 'new', { id, private: priv })) {
+      text = '';
+      choose();
+      await page('chat');
+    }
+  }
+  function choose(p?: Project, r = '') {
+    project = p?.id || '';
+    root = r;
+    void page('chat');
+  }
+  function resize() {
+    input.style.height = 'auto';
+    input.style.height = Math.min(104, input.scrollHeight) + 'px';
+    region();
+  }
+  function key(e: KeyboardEvent) {
+    if (e.key === 'Escape' && !e.isComposing) {
+      if (job) exitTask();
+      else if (screen !== 'chat') page('chat');
+      else win('hide');
+    }
+    if (e.ctrlKey && e.key === ',' && !orb && !job) {
+      e.preventDefault();
+      page('overview');
+    }
+    if (e.ctrlKey && e.key === 'h' && !orb && !job) {
+      e.preventDefault();
+      page('history');
+    }
+    if (e.ctrlKey && e.key === 'j' && !orb && !job) {
+      e.preventDefault();
+      page('tasks');
+    }
+    if (e.ctrlKey && e.key === 'n' && !job && !orb) {
+      e.preventDefault();
+      changeChat();
+    }
+  }
+  function enter(e: KeyboardEvent) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      void send();
+    }
+  }
+  async function copy(t: string, k: string) {
+    try {
+      await navigator.clipboard.writeText(t);
+      copyID = k;
+      setTimeout(() => (copyID = ''), 1300);
+    } catch {
+      toast('请选中文字后复制');
+    }
+  }
+  function down(e: PointerEvent) {
+    if (e.button === 0) {
+      moving = false;
+      pos = { x: e.screenX, y: e.screenY };
+    }
+  }
+  function move(e: PointerEvent) {
+    if (!pos || !(e.buttons & 1)) return;
+    if (Math.hypot(e.screenX - pos.x, e.screenY - pos.y) > 4) {
+      moving = true;
+      pos = undefined;
+      void win('drag');
+    }
+  }
+  function orbClick(e: MouseEvent) {
+    pos = undefined;
+    if (moving && e.detail !== 0) {
+      moving = false;
+      return;
+    }
+    animating = true;
+    setTimeout(
+      () => {
+        win('toggle');
+        animating = false;
+      },
+      still ? 0 : 145,
+    );
+  }
+  async function threads(p: Project, r: string) {
+    project = p.id;
+    root = r;
+    recent = [];
+    progress = true;
+    await page('threads');
+    try {
+      recent = await api('threads', { project, root });
+    } catch (e) {
+      toast(e);
+    } finally {
+      progress = false;
+    }
+  }
+  // Measure only the actual message cards and the input. Preserve the desktop in between.
+  let frame = 0,
+    regionKey = '',
+    panel: HTMLElement = $state()!;
+  function region() {
+    if (orb || !panel || frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      const rects: number[][] = [];
+      if (screen === 'chat' && !job) {
+        if (!feed) return;
+        const viewport = feed.getBoundingClientRect();
+        for (const el of Array.from(panel.querySelectorAll('.bubble,.entrybar,.toast'))) {
+          const rect = visibleCardRect(
+            el.getBoundingClientRect(),
+            viewport.top,
+            el.classList.contains('bubble') ? viewport.bottom : innerHeight,
+          );
+          if (rect) rects.push(rect);
+        }
+        if (!rects.length) return;
+      }
+      const key = JSON.stringify([rects, devicePixelRatio]);
+      if (regionKey === key) return;
+      regionKey = key;
+      void invoke('chat_region', { rects, scale: devicePixelRatio }).catch(() => {
+        regionKey = '';
+      });
+    });
+  }
+  async function panelOpen() {
+    visible = true;
+    if (orb) return;
+    await refresh();
+    const requested = await invoke<boolean>('take_menu');
+    if (requested || job || screen !== 'chat') {
+      if (job) {
+        drafts[jobID] = text;
+        jobID = '';
+        text = chatDraft;
+      }
+      await page(requested ? 'overview' : 'chat');
+    }
+    if (screen === 'chat' && !job) {
+      input?.focus();
+      bottom();
+    }
+    regionKey = '';
+    region();
+  }
+  function prefs() {
+    localStorage.setItem('glass', String(alpha));
+    localStorage.setItem('still', String(still));
+  }
+  onMount(() => {
+    const un = [
+      listen('luna-update', refresh),
+      listen('panel-open', panelOpen),
+      listen('panel-close', () => {
+        visible = false;
+      }),
+    ];
+    const storage = () => {
+      still = localStorage.getItem('still') === 'true';
+    };
+    window.addEventListener('storage', storage);
+    const changes = new MutationObserver(region);
+    const sizes = new ResizeObserver(region);
+    if (orb) void refresh();
+    else {
+      sizes.observe(panel);
+      changes.observe(panel, { subtree: true, attributes: true, childList: true, characterData: true });
+      void panelOpen();
+    }
+    return () => {
+      changes.disconnect();
+      sizes.disconnect();
+      cancelAnimationFrame(frame);
+      window.removeEventListener('storage', storage);
+      un.forEach(async (p) => (await p)());
+    };
+  });
+</script>
+
+<svelte:window onkeydown={key} />
+{#if orb}
+  <button
+    class={['floating', { animating }]}
+    aria-label="打开 Luna"
+    title="Luna · 点击展开，拖动移动"
+    onclick={orbClick}
+    onpointerdown={down}
+    onpointermove={move}
+    onpointerup={() => (pos = undefined)}
+    onmouseenter={() => (hover = true)}
+    onmouseleave={() => (hover = false)}
+    oncontextmenu={(e) => {
+      e.preventDefault();
+      win('menu');
+    }}
+  >
+    <Orb {mood} {still} running={visible} />
+    {#if currentJobs.length}<span class={['counter', { waiting: !!approval }]}
+        >{approval ? '!' : currentJobs.length}</span
+      >{/if}
+  </button>
+{:else}
+  <main
+    bind:this={panel}
+    class={{ job, still, shown: visible, conversation: screen === 'chat' && !job }}
+    style:--opacity={alpha / 100}
+  >
+    {#if job}
+      <header>
+        <button class="icon" aria-label="返回" title="返回" onclick={exitTask}><ChevronLeft /></button>
+        <div class="brand" data-tauri-drag-region><b>任务详情</b></div>
+        <button
+          class="icon"
+          aria-label="回到对话"
+          title="回到对话"
+          onclick={() => {
+            origin = 'chat';
+            exitTask();
+          }}><MessageSquare /></button
+        >
+        <button class="icon" aria-label="收起" title="收起，后台继续运行" onclick={() => win('hide')}
+          ><Minus /></button
+        >
+      </header>
+      {#if task}
+        <section class="taskBody">
+          <div class="row">
+            <span class={['pill', { warn: task.status === 'failed' || task.status === 'waiting' }]}
+              >{labels[task.status]}</span
+            >
+          </div>
+          <h2>{task.title}</h2>
+          <button class="path" title={task.root} onclick={() => run('folder', { id: jobID })}
+            ><FolderOpen size={16} /><span>{task.root}</span><ArrowUpRight size={14} /></button
+          >
+          <details>
+            <summary>任务要求 · {task.prompts.length}</summary>{#each task.prompts as msg}<p
+                class="pre"
+              >
+                {msg}
+              </p>{/each}
+          </details>
+          <details>
+            <summary>执行记录 · {task.progress.length}</summary>
+            {#each task.progress as msg}<p class="small">{msg}</p>{/each}
+            {#if task.window}<p class="small">
+                上下文约 {Math.round((task.usage / task.window) * 100)}% · {task.usage.toLocaleString()} /
+                {task.window.toLocaleString()}
+              </p>{/if}
+            <p class="small">{task.thread}</p>
+          </details>
+          {#if task.approval}
+            <div class="approval">
+              <b>需要你批准</b>
+              <pre>{task.approval[1]}</pre>
+              <div class="row">
+                {#each [false, true] as yes}<button
+                    class={['chip', { accent: yes }]}
+                    onclick={() => run('approve', { id: jobID, key: task?.approval?.[0], yes })}
+                    >{yes ? '允许这一次' : '拒绝'}</button
+                  >{/each}
+              </div>
+            </div>
+          {:else if busy(task)}<p class="live">
+              <CircleDashed class="spin" size={17} />{task.stage}
+            </p>{/if}
+          {#if task.result || task.partial}<article class="result">
+              <Rich text={task.result || task.partial} />
+            </article>{/if}
+          <div class="row">
+            {#if !busy(task) && task.thread}<button
+                class="sub"
+                onclick={() => run('verify', { id: jobID })}><RefreshCw size={14} />核对记录</button
+              >{/if}
+            {#if task.result}<button class="sub" onclick={() => copy(task?.result || '', 'task')}
+                ><Copy size={14} />{copyID === 'task' ? '已复制' : '复制结果'}</button
+              >{/if}
+            {#if busy(task)}<button class="sub warn" onclick={() => run('stop', { id: jobID })}
+                ><Square size={13} />停止任务</button
+              >{/if}
+          </div>
+        </section>
+        <footer>
+          <div class="compose">
+            <textarea
+              rows="1"
+              bind:this={input}
+              bind:value={text}
+              oninput={resize}
+              onkeydown={enter}
+              aria-label="继续任务"
+              placeholder={busy(task) ? '补充要求…' : '继续这个任务…'}
+            ></textarea>
+            <div class="row">
+              {#if task.write || busy(task)}<span class="muted"
+                  >{task.write ? '项目内可写' : '只读'} · {task.name}</span
+                >
+              {:else}<label class="muted"
+                  ><input type="checkbox" bind:checked={allowWrite} /> 允许修改项目文件</label
+                >{/if}
+              <button
+                class="send"
+                disabled={sending ||
+                  !text.trim() ||
+                  task.status === 'waiting' ||
+                  task.status === 'unknown' ||
+                  task.status === 'stopping'}
+                onclick={send}
+                aria-label="发送"><ArrowUp /></button
+              >
+            </div>
+          </div>
+        </footer>
+      {:else}<div class="empty">正在读取任务…</div>{/if}
+    {:else if screen === 'chat'}
+      <section class="messages" bind:this={feed} onscroll={region} aria-live="polite">
+        <div class="stack">
+          {#each chat?.messages || [] as m}
+            <div class={['message', { user: m.role === 'user' }]}>
+              <div class="bubble" aria-label={m.role === 'user' ? '我' : 'Luna'} role="group">
+                <Rich text={m.text} />
+              </div>
+            </div>
+          {/each}
+          {#if snap.preview}
+            <div class="message"><div class="bubble"><Rich text={snap.preview} /></div></div>
+          {/if}
+          {#if approval}
+            <div class="message">
+              <button class="bubble request" onclick={() => viewTask(approval!.id)}
+                >「{approval.title}」需要你确认，点这里查看。</button
+              >
+            </div>
+          {/if}
+          {#if snap.error}
+            <div class="message">
+              <button class="bubble request" onclick={() => run('init')}
+                >{snap.error} 点这里重试。</button
+              >
+            </div>
+          {/if}
+        </div>
+      </section>
+      <div class="entrybar">
+        <textarea
+          rows="1"
+          bind:this={input}
+          bind:value={text}
+          oninput={resize}
+          onkeydown={enter}
+          aria-label="消息"
+          placeholder={chat?.private
+            ? '临时聊天…'
+            : selected
+              ? '发给「' + selected.name + '」…'
+              : '和 Luna 说点什么…'}
+        ></textarea>
+        {#if snap.phase}
+          <button class="send busy" aria-label="停止" onclick={() => run('stop', { id: 'front' })}
+            ><Square size={13} fill="currentColor" /></button
+          >
+        {:else if text.trim()}
+          <button class="send" disabled={!snap.ready || sending} onclick={send} aria-label="发送"
+            ><ArrowUp /></button
+          >
+        {:else}
+          <button class="fold" aria-label="收起" onclick={() => win('hide')}
+            ><ChevronDown size={18} /></button
+          >
+        {/if}
+      </div>
+    {:else}
+      <header>
+        <button
+          class="icon"
+          aria-label="返回"
+          onclick={() =>
+            page(
+              ['threads', 'create'].includes(screen)
+                ? 'projects'
+                : ['settings', 'memory'].includes(screen)
+                  ? 'overview'
+                  : 'chat',
+            )}><ChevronLeft /></button
+        >
+        <div class="brand" data-tauri-drag-region><b>{screens[screen]}</b></div>
+        {#if screen === 'projects'}<button
+            class="icon"
+            aria-label="刷新项目"
+            onclick={() => run('init')}><RefreshCw /></button
+          >{/if}
+        <button class="icon" title="收起 · Esc" aria-label="收起" onclick={() => win('hide')}
+          ><Minus /></button
+        >
+      </header>
+      <section class="list">
+        {#if screen === 'overview'}
+          <div class="identity">
+            <img src={logo} alt="" />
+            <div><h2>Luna</h2></div>
+          </div>
+          {#each [{ id: 'tasks', icon: ListChecks }, { id: 'projects', icon: FolderOpen }, { id: 'memory', icon: Brain }, { id: 'settings', icon: Settings2 }] as link}
+            <button class="item" onclick={() => page(link.id)}
+              ><link.icon size={18} /><span>{screens[link.id]}</span><ChevronRight size={16} /></button
+            >
+          {/each}
+          <button class="item" onclick={() => changeChat()}
+            ><Plus size={17} /><span>新对话</span></button
+          >
+          <button class="item" onclick={() => page('history')}
+            ><History size={17} /><span>对话记录</span></button
+          >
+          <button class="item" onclick={() => changeChat('', true)}
+            ><LockKeyhole size={17} /><span>开始临时聊天</span></button
+          >
+          <button class="item" onclick={() => win('quit')}
+            ><Power size={17} /><span>退出 Luna</span></button
+          >
+        {:else if screen === 'history'}
+          <button class="item highlight" onclick={() => changeChat()}><Plus size={16} /> 新对话</button>
+          {#each snap.data.chats.filter((c) => !c.private) as c}
+            <div class="entry">
+              <button class={['item', { active: c.id === chat?.id }]} onclick={() => changeChat(c.id)}
+                ><MessageSquare size={16} /><span
+                  >{c.title}<small>{c.messages.length} 条消息</small></span
+                ></button
+              >
+              <button
+                class="micro"
+                title="删除 Luna 对话，不删除 Codex 任务"
+                aria-label="删除对话"
+                onclick={() => {
+                  if (confirm === c.id) {
+                    run('removeChat', { id: c.id });
+                    confirm = '';
+                  } else confirm = c.id;
+                }}
+                >{#if confirm === c.id}确认删除{:else}<Trash2 size={15} />{/if}</button
+              >
+            </div>
+          {/each}
+        {:else if screen === 'tasks'}
+          {#each tasks as t}
+            <button class="item" onclick={() => viewTask(t.id)}
+              ><span><b>{t.title}</b><small>{t.name} · {date(t.ts)}</small></span><i class="pill"
+                >{labels[t.status]}</i
+              ><ChevronRight size={14} /></button
+            >
+          {:else}<div class="empty">
+              <ListChecks size={30} />还没有任务<button
+                class="chip"
+                onclick={() => {
+                  page('chat');
+                }}>开始一项任务</button
+              >
+            </div>{/each}
+        {:else if screen === 'projects'}
+          <div class="filter">
+            <Search size={16} /><input
+              aria-label="搜索项目"
+              bind:value={filter}
+              placeholder="项目名称、目录或别名"
+            />
+          </div>
+          <div class="row">
+            <button class={['sub', { active: !project }]} onclick={() => choose()}
+              ><Orbit size={16} />自动选择</button
+            >
+            <button class="sub" onclick={() => page('create')}><Plus size={16} />新建项目</button>
+          </div>
+          <p class="small">没有指定项目时，任务会交给 assistant 在后台运行。</p>
+          {#each snap.projects.filter( (p) => (p.name + ' ' + p.roots.join(' ') + ' ' + (snap.data.aliases[p.id] || ''))
+                .toLowerCase()
+                .includes(filter.toLowerCase()) ) as p}
+            {#each p.roots as r}
+              <div class="entry">
+                <button
+                  class={['item', { active: project === p.id && root === r }]}
+                  onclick={() => choose(p, r)}
+                  title={r + ' · ' + p.id}
+                  ><FolderClosed size={17} /><span
+                    >{p.name} {snap.data.aliases[p.id] || ''}<small>{p.id.slice(-6)} · {r}</small></span
+                  ></button
+                >
+                <button
+                  class="micro"
+                  title="查看最近的 Codex 会话"
+                  aria-label="查看历史会话"
+                  onclick={() => threads(p, r)}><History size={16} /></button
+                >
+              </div>
+            {/each}
+          {/each}
+        {:else if screen === 'threads'}
+          <h3>{selected?.name}</h3>
+          <p class="small">{root}</p>
+          {#if progress}<p class="live">正在加载历史记录…</p>
+          {:else}{#each recent as thread}
+              <button class="item" onclick={() => importThread(thread.id)}
+                ><span>{thread.title || '未命名会话'}<small>{date(thread.ts * 1000)}</small></span
+                ><ArrowUpRight size={15} /></button
+              >
+            {:else}<p class="muted">没有匹配到近期会话。</p>{/each}{/if}
+        {:else if screen === 'create'}
+          <h3>项目名称</h3>
+          <input
+            class="field"
+            placeholder="例如，周报工具"
+            bind:value={name}
+            onkeydown={(e) => {
+              if (e.key === 'Enter' && !e.isComposing) create();
+            }}
+          />
+          <p class="small">将在「文档 / Codex / Projects」新建独立目录并注册到 Codex。</p>
+          <button class="chip accent" disabled={!name.trim() || !!snap.phase} onclick={create}
+            ><Plus size={15} />创建项目</button
+          >
+        {:else if screen === 'memory'}
+          <p class="small">说“记住……”即可添加。锁定项目时只在该项目生效。</p>
+          {#each snap.data.memories as mem}
+            <div class="entry">
+              <div class="memory">
+                {mem.text}<small
+                  >{mem.scope ? snap.projects.find((p) => p.id === mem.scope)?.name || '项目' : '个人'} ·
+                  {date(mem.ts)}</small
+                >
+              </div>
+              <button
+                class="micro"
+                title="忘记"
+                aria-label="忘记"
+                onclick={() => run('forget', { id: mem.id })}><Trash2 size={15} /></button
+              >
+            </div>
+          {:else}<div class="empty"><Brain size={30} />还没有保存的记忆</div>{/each}
+        {:else if screen === 'settings'}
+          <h3>外观</h3>
+          <label class="setting"
+            >卡片不透明度 <input
+              aria-label="卡片不透明度"
+              type="range"
+              min="72"
+              max="99"
+              bind:value={alpha}
+              oninput={() => tick().then(prefs)}
+            />
+            {alpha}%</label
+          >
+          <label class="setting"
+            >减少动态效果 <input
+              type="checkbox"
+              bind:checked={still}
+              onchange={() => tick().then(prefs)}
+            /></label
+          >
+          <button class="sub" onclick={() => win('dock')}>小球回到右下角</button>
+          {#if selected}
+            <h3>{selected.name} 的别名</h3>
+            <div class="row">
+              <input class="field" placeholder="例如，后台" bind:value={alias} /><button
+                class="chip"
+                onclick={async () => {
+                  if (await run('alias', { id: project, text: alias })) toast('别名已更新');
+                }}>保存</button
+              >
+            </div>
+          {/if}
+          <button class="sub" disabled={snap.connecting} onclick={() => run('init')}
+            ><RefreshCw size={14} />重新连接</button
+          >
+          <p class="small">
+            Ctrl + Shift + Space 展开或收起。Esc 收起。Shift + Enter 换行。退出会中断正在执行的任务。
+          </p>
+        {/if}
+      </section>
+    {/if}
+    {#if alert}<button class="toast" onclick={() => (alert = '')}>{alert}</button>{/if}
+  </main>
+{/if}

@@ -1,0 +1,13 @@
+{
+  "identifier": "desktop",
+  "windows": [
+    "main",
+    "panel"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-is-visible",
+    "core:window:allow-start-dragging"
+  ]
+}

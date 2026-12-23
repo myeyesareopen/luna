@@ -1,0 +1,31 @@
+{
+  "name": "luna-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 1420 --strictPort",
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "tauri": "tauri",
+    "build:desktop": "tauri build --no-bundle",
+    "release": "npm run build:desktop && npm run install:desktop",
+    "install:desktop": "pwsh.exe -NoProfile -NonInteractive -File scripts/update.ps1"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.8.0",
+    "lucide-svelte": "^0.544.0",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^6.0.0",
+    "@tauri-apps/cli": "^2.8.0",
+    "@types/three": "^0.180.0",
+    "prettier": "^3.10.3",
+    "prettier-plugin-svelte": "^3.5.2",
+    "svelte": "^5.39.0",
+    "svelte-check": "^4.3.0",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.0"
+  }
+}
