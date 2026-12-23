@@ -59,11 +59,11 @@ void main(){
  }
  p.xy=mat2(.91,.415,-.415,.91)*p.xy;
  p.xy*=1.+.017*sin(t*1.2);
- float wave=sin(a*7.+t*11.+b*4.)+.45*cos(a*13.-t*8.);
- p.xy*=1.+energy*.048*wave;
- float spin=thinking*(.7*t+.4*p.z);
+ float wave=sin(a*3.+t*3.1+b*1.6)+.35*cos(a*5.-t*2.);
+ p.xy*=1.+energy*.0075*wave;
+ float spin=thinking*(.38*sin(t*1.35)+.4*p.z);
  p.xy=mat2(cos(spin),sin(spin),-sin(spin),cos(spin))*p.xy;
- light*=1.+energy*(.62+wave*.32);
+ light*=1.+energy*(.78+wave*.24);
  heat=clamp(.48+p.x*.47-p.y*.66+.1*sin(t+u*3.),0.,1.);
  heat=mix(heat,.85,thinking*.52);
  depth=.79+p.z*.40;
@@ -88,8 +88,7 @@ void main(){
 }`;
 export function renderOrb(
   canvas: HTMLCanvasElement,
-  large: boolean,
-  state: () => { mood: string; running: boolean; still: boolean; energy: number },
+  state: () => { mood: string; running: boolean; still: boolean; energy: number; travel: number },
 ) {
   const renderer = new WebGLRenderer({
     canvas,
@@ -97,7 +96,7 @@ export function renderOrb(
     antialias: false,
     powerPreference: 'low-power',
   });
-  const side = large ? 640 : 224;
+  let side = 224;
   renderer.setSize(side, side, false);
   renderer.setClearColor(0, 0);
   const scene = new Scene(),
@@ -121,7 +120,7 @@ export function renderOrb(
   geo.setAttribute('seed', new Float32BufferAttribute(data, 4));
   const uniforms = {
     time: { value: 0 },
-    density: { value: large ? 3.05 : 1.52 },
+    density: { value: 1.52 },
     tint: { value: 0 },
     energy: { value: 0 },
     thinking: { value: 0 },
@@ -142,17 +141,28 @@ export function renderOrb(
     previous = '';
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   function render(t: number) {
-    const { mood, running, still, energy } = state();
-    const active = large || mood === 'busy' || mood === 'hover';
+    const { mood, running, still, energy, travel } = state();
+    const active = travel > 0 || mood === 'busy' || mood === 'hover';
+    const resolution = travel > 0 ? 640 : 224;
     if (
       running &&
       !document.hidden &&
       ((!still && !motion.matches && t - last >= 1000 / (active ? 55 : 19) - 2) ||
-        previous !== mood)
+        previous !== mood ||
+        side !== resolution)
     ) {
-      uniforms.time.value += Math.min(0.1, (t - last) / 1000) * (large ? 1.2 : active ? 2.1 : 1);
+      if (side !== resolution) {
+        side = resolution;
+        renderer.setSize(side, side, false);
+      }
+      const dt = Math.min(0.1, (t - last) / 1000);
+      const freeze = still || motion.matches;
+      if (!freeze) uniforms.time.value += dt * (travel ? 1 + travel * 0.2 : active ? 2.1 : 1);
+      uniforms.density.value = side * ((1 - travel) * (1.52 / 224) + travel * (3.05 / 640));
       uniforms.energy.value = energy;
-      uniforms.thinking.value = mood === 'thinking' ? 1 : 0;
+      const thinking = mood === 'thinking' ? 1 : 0;
+      uniforms.thinking.value +=
+        (thinking - uniforms.thinking.value) * (freeze ? 1 : 1 - Math.exp(-dt / 0.16));
       uniforms.tint.value = mood === 'wait' ? 1 : mood === 'error' ? 2 : mood === 'done' ? 3 : 0;
       previous = mood;
       last = t;

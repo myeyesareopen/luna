@@ -25,9 +25,7 @@
         "shadow": false,
         "focus": false,
         "minWidth": 86,
-        "minHeight": 86,
-        "maxWidth": 86,
-        "maxHeight": 86
+        "minHeight": 86
       }
     ],
     "security": {

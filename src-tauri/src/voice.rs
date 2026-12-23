@@ -146,7 +146,9 @@ pub fn status(t: &Task) -> String {
 // Include the exact technical explanation in task details. Keep routine errors short in chat.
 pub fn issue(raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("already has an active writer") {
+    if raw.contains("子代理") || raw.contains("调度会话") {
+        "这次未能接通指定的子代理，请在任务详情中核对。".into()
+    } else if lower.contains("already has an active writer") {
         "这个会话正由另一端使用。等那边结束，我再继续。".into()
     } else if lower.contains("already has an active request") {
         "电脑操作工具正忙。请稍后再试。".into()

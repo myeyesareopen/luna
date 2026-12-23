@@ -117,7 +117,7 @@ img {
     filter 0.28s;
   touch-action: none;
 }
-.floating:hover {
+.floating:not(.voicing):hover {
   transform: scale(1.025);
   filter: brightness(1.08);
 }
@@ -125,6 +125,12 @@ img {
   transform: scale(0.6);
   filter: brightness(1.6);
   transition-duration: 0.14s;
+}
+.floating.voicing {
+  pointer-events: none;
+  transform: none;
+  filter: none;
+  transition: none;
 }
 .mic-light {
   position: absolute;

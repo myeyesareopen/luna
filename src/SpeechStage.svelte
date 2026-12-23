@@ -1,172 +1,241 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
   import { invoke } from '@tauri-apps/api/core';
-  import { watchSpeech, type Speech } from './speech';
+  import { controlSpeech, type Speech } from './speech';
+  import { ease, pose, stageSide, VoiceEnvelope } from './orbMotion';
   import Orb from './Orb.svelte';
 
-  // The actual sphere inside Orb is 65.6% of the canvas. Its outer orbits
-  // and soft glow extend beyond the requested 30% diameter.
-  const side = 0.3 / 0.656;
-  let flight: HTMLDivElement;
-  let surface: HTMLDivElement;
-  let status = $state<Speech>();
-  let phase = $derived(status?.phase);
-  let live = $derived(!!status?.origin);
-  let still = $state(false);
-  let volume = 0;
-  let amplitude = $state(0);
-  let current: Animation | undefined;
-  const previewStats = () => ({
-    input: 0,
-    output: 0,
-    thinkingFrames: 0,
-    focused: false,
-    diameter: 0,
-    centerError: 0,
-    reducedMotion: false,
-  });
-  let preview = previewStats();
-
-  function display(next: Speech) {
-    const wasOpen = live;
-    status = next;
-    if (!next.origin || (wasOpen && next.phase !== 'returning')) return;
-    still =
-      localStorage.getItem('still') === 'true' ||
-      matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const { x, y, side: start } = next.origin;
-    const atHome =
-      'translate3d(' +
-      (x - 0.5) * 100 +
-      'vw,' +
-      (y - 0.5) * 100 +
-      'vh,0) scale(' +
-      start / side +
-      ')';
-    const center = 'translate3d(0,0,0) scale(1)';
-    const leaving = next.phase === 'returning';
-    if (next.preview && !leaving) preview = previewStats();
-    const from = leaving ? getComputedStyle(flight).transform : atHome;
-    current?.cancel();
-    current = flight.animate(
-      still
-        ? [{ opacity: Number(leaving) }, { opacity: Number(!leaving) }]
-        : [{ transform: from }, { transform: leaving ? atHome : center }],
-      {
-        duration: still ? 130 : leaving ? 635 : 825,
-        easing: 'cubic-bezier(.33,0,.12,1)',
-        fill: 'forwards',
-      },
-    );
+  interface Props {
+    status: Speech | undefined;
+    mood: string;
+    still: boolean;
+    visible: boolean;
   }
 
+  let { status, mood, still, visible }: Props = $props();
+  let flight: HTMLDivElement;
+  let surface: HTMLDivElement;
+  let phase = $derived(status?.phase);
+  let flightId = $derived(status?.origin?.id);
+  let live = $derived(!!flightId);
+  let travel = $state(0);
+  let amplitude = $state(0);
+  let volume = 0;
+  let reduced = $state(false);
+  const expanded = matchMedia('(min-width: 180px) and (min-height: 180px)');
+
   onMount(() => {
-    const stop = watchSpeech(display);
     const meter = listen<number>(
       'speech-level',
       ({ payload }) => {
         volume = payload;
       },
-      { target: 'speech' },
+      { target: 'main' },
     );
-    let id = 0,
-      last = 0;
-    function animate(t: number) {
-      const dt = Math.min(t - last, 70);
-      last = t;
-      const goal = (phase === 'listening' || phase === 'speaking') && !still ? volume : 0;
-      amplitude += (goal - amplitude) * (1 - Math.exp(-dt / (goal > amplitude ? 39 : 113)));
-      if (amplitude < 0.001) amplitude = 0;
-      const a = amplitude;
-      if (status?.preview && live) {
-        preview.reducedMotion = still;
-        preview.focused ||= document.hasFocus();
-        if (phase === 'listening') preview.input = Math.max(preview.input, a);
-        if (phase === 'speaking') preview.output = Math.max(preview.output, a);
-        if (phase === 'thinking') preview.thinkingFrames++;
-        if (phase === 'follow' && !preview.diameter) {
-          const box = flight.getBoundingClientRect();
-          preview.diameter = (box.width * 0.656) / Math.min(innerWidth, innerHeight);
-          preview.centerError = Math.hypot(
-            box.x + (box.width - innerWidth) / 2,
-            box.y + (box.height - innerHeight) / 2,
-          );
-          void invoke('speech_preview_result', { result: preview });
-        }
-      }
-      const dx = a * (Math.sin(t * 0.047) * 0.22 + Math.sin(t * 0.079) * 0.12);
-      const dy = a * (Math.cos(t * 0.052) * 0.24 + Math.sin(t * 0.091) * 0.11);
-      surface.style.transform =
-        'translate3d(' +
-        dx +
-        'vmin,' +
-        dy +
-        'vmin,0) scale(' +
-        (1 + a * (0.076 + 0.013 * Math.sin(t * 0.068))) +
-        ')';
-      id = requestAnimationFrame(animate);
-    }
-    id = requestAnimationFrame(animate);
-    return () => {
-      cancelAnimationFrame(id);
-      stop();
-      void meter.then((off) => off());
-    };
+    return () => void meter.then((off) => off());
   });
+
+  // One animation per flight, not per status update. The original Orb stays mounted.
+  $effect(() => {
+    const id = flightId;
+    if (id) return untrack(() => fly(id));
+  });
+
+  function fly(id: number) {
+    const origin = status!.origin!;
+    reduced = still || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const envelope = new VoiceEnvelope();
+    const canvas = surface.querySelector('canvas');
+    const before = flight.getBoundingClientRect();
+    const stats = {
+      input: 0,
+      output: 0,
+      thinkingFrames: 0,
+      focused: false,
+      diameter: 0,
+      centerError: 0,
+      reducedMotion: reduced,
+      landingError: 0,
+      sizeError: 0,
+      speakingDrift: 0,
+      peakScale: 1,
+      sameCanvas: false,
+      returnFrames: 0,
+    };
+    let frame = 0,
+      start = 0,
+      last = 0,
+      retreat = 0,
+      turnAt = 0;
+    let stopped = false;
+    volume = 0;
+    travel = 0;
+    flight.style.setProperty('--pose', pose(origin, 0));
+    // Install the exact docked pose before Windows expands this same webview.
+    void invoke('speech_stage', { id, landed: false })
+      .then(() => {
+        if (!stopped) frame = requestAnimationFrame(animate);
+      })
+      .catch(() => {
+        if (!stopped) void controlSpeech('stop');
+      });
+
+    function animate(t: number) {
+      const leaving = phase === 'returning';
+      if (!expanded.matches && !leaving) {
+        frame = requestAnimationFrame(animate);
+        return;
+      }
+      if (!start) start = last = t;
+      const dt = t - last;
+      last = t;
+      if (leaving && !retreat) {
+        retreat = t;
+        turnAt = travel;
+      }
+      const position = leaving
+        ? turnAt * (1 - ease((t - retreat) / (reduced ? 150 : 820)))
+        : ease((t - start) / (reduced ? 150 : 960));
+      if (position !== travel) {
+        travel = position;
+        flight.style.setProperty('--pose', pose(origin, reduced && position > 0 ? 1 : position));
+        if (reduced) flight.style.opacity = String(position);
+      }
+      const talking = phase === 'listening' || phase === 'speaking';
+      amplitude = envelope.sample(talking && !reduced ? volume : 0, dt) * travel;
+      // The center never moves in response to sound. Only a gentle radial pulse remains.
+      const scale = 1 + amplitude * 0.024;
+      surface.style.transform = 'scale(' + scale + ')';
+      if (status?.preview) {
+        stats.focused ||= document.hasFocus();
+        if (phase === 'listening') stats.input = Math.max(stats.input, amplitude);
+        if (phase === 'thinking') stats.thinkingFrames++;
+        if (phase === 'speaking') {
+          stats.output = Math.max(stats.output, amplitude);
+          stats.peakScale = Math.max(stats.peakScale, scale);
+          if (position === 1) {
+            const box = surface.getBoundingClientRect();
+            stats.speakingDrift = Math.max(stats.speakingDrift, centerOffset(box));
+          }
+        }
+        if (phase === 'follow' && !stats.diameter) {
+          const box = flight.getBoundingClientRect();
+          stats.diameter = (box.width * 0.656) / Math.min(innerWidth, innerHeight);
+          stats.centerError = centerOffset(box);
+        }
+        if (leaving) stats.returnFrames++;
+      }
+      frame = requestAnimationFrame(leaving && position === 0 ? landed : animate);
+    }
+
+    function centerOffset(box: DOMRect) {
+      return Math.hypot(
+        box.x + (box.width - innerWidth) / 2,
+        box.y + (box.height - innerHeight) / 2,
+      );
+    }
+
+    function landed() {
+      if (status?.preview) {
+        const box = flight.getBoundingClientRect();
+        stats.landingError =
+          Math.hypot(
+            box.x + box.width / 2 - origin.x * innerWidth,
+            box.y + box.height / 2 - origin.y * innerHeight,
+          ) * devicePixelRatio;
+        stats.sizeError = Math.abs(box.width - before.width) * devicePixelRatio;
+        stats.sameCanvas = !!canvas && canvas === surface.querySelector('canvas');
+      }
+      void invoke('speech_stage', { id, landed: true, result: status?.preview ? stats : null });
+    }
+
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(frame);
+      amplitude = travel = 0;
+      surface.style.removeProperty('transform');
+      flight.style.removeProperty('opacity');
+      flight.style.removeProperty('--pose');
+    };
+  }
 </script>
 
 <div
   class={[
     'stage',
-    { live, still, thinking: phase === 'thinking', returning: phase === 'returning' },
+    {
+      moving: live,
+      still: still || reduced,
+      thinking: phase === 'thinking',
+      returning: phase === 'returning',
+    },
   ]}
 >
-  <div class="flight" bind:this={flight} style:--side={side * 100 + 'vmin'}>
+  <div class="flight" bind:this={flight} style:--side={stageSide * 100 + 'vmin'}>
     <div class="surface" bind:this={surface}>
-      <div class="bloom" style:opacity={0.3 + amplitude * 0.65}></div>
-      <Orb large mood={phase || 'idle'} running={live} {still} energy={amplitude} />
-      <div class="orbit first"></div>
-      <div class="orbit second"></div>
+      {#if live}<div class="bloom" style:opacity={(0.22 + amplitude * 0.58) * travel}></div>{/if}
+      <Orb
+        {travel}
+        mood={live ? phase : mood}
+        running={live || visible}
+        {still}
+        energy={amplitude}
+      />
+      {#if live}
+        <div class="orbit first"></div>
+        <div class="orbit second"></div>
+      {/if}
     </div>
-    <div class="caption">
-      <div class="label" role="status">
-        {#if phase === 'thinking'}
-          <span class="dots"
-            >{#each [0, 1, 2] as i}<i style:animation-delay={i * 0.16 + 's'}></i>{/each}</span
-          >
-        {:else if phase === 'follow'}
-          <span class="timer"></span>
-        {:else if phase !== 'error'}
-          <span class="sound"
-            >{#each [7, 15, 21, 12, 6] as h}<i style:height={4 + amplitude * h + 'px'}
-              ></i>{/each}</span
-          >
-        {/if}
-        {status?.preview ? '预览 · ' : ''}{status?.message || ''}
+    {#if live}
+      <div class="caption">
+        <div class="label" role="status">
+          {#if phase === 'thinking'}
+            <span class="dots"
+              >{#each [0, 1, 2] as i}<i style:animation-delay={i * 0.16 + 's'}></i>{/each}</span
+            >
+          {:else if phase === 'follow'}
+            <span class="timer"></span>
+          {:else if phase !== 'error'}
+            <span class="sound"
+              >{#each [7, 15, 21, 12, 6] as h}<i style:height={4 + amplitude * h + 'px'}
+                ></i>{/each}</span
+            >
+          {/if}
+          {status?.preview ? '预览 · ' : ''}{status?.message || ''}
+        </div>
       </div>
-    </div>
+    {/if}
   </div>
 </div>
 
 <style>
   .stage {
-    position: fixed;
-    inset: 0;
+    position: relative;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
     display: grid;
+    grid-template: 100% / 100%;
     place-items: center;
-    visibility: hidden;
-  }
-  .live {
-    visibility: visible;
   }
   .flight,
   .surface {
     position: relative;
-    width: var(--side);
-    height: var(--side);
+    width: 100%;
+    height: 100%;
+  }
+  .moving .flight,
+  .moving .surface {
     will-change: transform;
+  }
+  /* Shrinking the native window restores the 86px layout in that same frame. */
+  @media (min-width: 180px) and (min-height: 180px) {
+    .moving .flight {
+      width: var(--side);
+      height: var(--side);
+      transform: var(--pose);
+    }
   }
   .bloom {
     position: absolute;
@@ -226,7 +295,7 @@
     justify-content: center;
     transition: opacity 0.22s;
   }
-  .live:not(.returning) .caption {
+  .moving:not(.returning) .caption {
     animation: appear 0.38s 0.53s backwards;
   }
   .returning .caption {

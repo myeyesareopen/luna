@@ -42,6 +42,37 @@ pub fn exe() -> Result<PathBuf> {
     })
     .context("未找到 Codex 桌面版。请安装或设置 LUNA_CODEX_PATH 指向 codex.exe。")
 }
+#[path = "agents.rs"]
+mod agents;
+pub use agents::DISPATCH_SOURCE;
+
+// Scope the policy to this job. Never change the user's global Codex settings.
+fn task_params(t: &Task, model: &str, effort: &str) -> V {
+    json!({
+        "model": model, "cwd": t.root, "approvalPolicy": "never",
+        "sandbox": if t.restricted() { "read-only" } else { "danger-full-access" },
+        "config": {"model_reasoning_effort":effort,"memories.use_memories":false,"memories.generate_memories":false}
+    })
+}
+
+fn check_config(t: &Task, r: &V, model: &str) -> Result<()> {
+    ensure!(r["model"] == model, "Codex 返回了不同的模型，未下发任务");
+    ensure!(
+        same_path(&t.root, s(&r["cwd"])),
+        "Codex 返回了不同的工作目录"
+    );
+    let expected = if t.restricted() {
+        "readOnly"
+    } else {
+        "dangerFullAccess"
+    };
+    ensure!(
+        r["approvalPolicy"] == "never" && r["sandbox"]["type"] == expected,
+        "Codex 未应用要求的访问权限或审批策略，未下发任务"
+    );
+    Ok(())
+}
+
 pub struct Rpc {
     _child: Child,
     input: ChildStdin,
@@ -58,6 +89,7 @@ pub enum Control {
     Steer(String),
 }
 pub enum Event {
+    Agent { parent: String, thread: String },
     Start(String),
     Stage(String),
     Delta(String),
@@ -223,9 +255,8 @@ impl Rpc {
         Ok(s(&r["thread"]["id"]).into())
     }
     pub async fn start_job(&mut self, t: &Task, instructions: &str) -> Result<String> {
-        let mut p = json!({"model":t.model,"cwd":t.root,"approvalPolicy":"on-request","sandbox":if t.write{"workspace-write"}else{"read-only"},
- "config":{"model_reasoning_effort":t.effort,"memories.use_memories":false,"memories.generate_memories":false},
- "developerInstructions":instructions});
+        let mut p = task_params(t, &t.model, &t.effort);
+        p["developerInstructions"] = json!(instructions);
         self.lookup = None;
         self.checked_activity = false;
         if t.lookup.is_some() && t.thread.is_empty() {
@@ -254,23 +285,7 @@ impl Rpc {
             "thread/resume"
         };
         let r = self.call(m, p).await?;
-        ensure!(
-            r["model"] == t.model && r["approvalPolicy"] == "on-request",
-            "实际模型或审批策略不符，未下发任务"
-        );
-        ensure!(
-            same_path(s(&r["cwd"]), &t.root),
-            "Codex 返回了不同的工作目录"
-        );
-        ensure!(
-            r["sandbox"]["type"]
-                == if t.write {
-                    "workspaceWrite"
-                } else {
-                    "readOnly"
-                },
-            "Codex 未应用要求的工作区权限"
-        );
+        check_config(t, &r, &t.model)?;
         if t.thread.is_empty() {
             ensure!(
                 r["thread"]["projectId"] == t.project,
@@ -299,11 +314,22 @@ impl Rpc {
         } else {
             self.call("turn/start", params).await?
         };
-        let mut turn = s(&r["turn"]["id"]).to_string();
+        let turn = s(&r["turn"]["id"]).to_string();
         if !compact {
             ensure!(!turn.is_empty(), "缺少执行轮次");
             notify(Event::Start(turn.clone()))
         }
+        self.monitor(thread, turn, compact, rx, notify).await
+    }
+
+    async fn monitor(
+        &mut self,
+        thread: &str,
+        mut turn: String,
+        compact: bool,
+        rx: &mut mpsc::UnboundedReceiver<Control>,
+        mut notify: impl FnMut(Event),
+    ) -> Result<Reply> {
         let mut answer = String::new();
         let mut searched = false;
         let mut pending: Option<(String, V)> = None;
@@ -498,6 +524,38 @@ pub fn turn_params(model: &str, effort: &str, text: &str) -> V {
 #[cfg(test)]
 mod more_tests {
     use super::*;
+    #[test]
+    fn task_access_is_checked_even_on_legacy_records() {
+        let mut t: Task = serde_json::from_value(json!({"write": false})).unwrap();
+        t.root = env::current_dir().unwrap().to_string_lossy().into();
+        let mut response = json!({"model": SOL, "cwd": t.root, "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}});
+        for write in [false, true] {
+            t.write = write;
+            let p = task_params(&t, SOL, "xhigh");
+            assert_eq!(p["sandbox"], "danger-full-access");
+            assert_eq!(p["approvalPolicy"], "never");
+            assert!(check_config(&t, &response, SOL).is_ok());
+        }
+        response["approvalPolicy"] = json!("on-request");
+        assert!(check_config(&t, &response, SOL).is_err());
+        response["approvalPolicy"] = json!("never");
+        t.read_only = true;
+        assert!(check_config(&t, &response, SOL).is_err());
+        response["sandbox"]["type"] = json!("readOnly");
+        assert!(check_config(&t, &response, SOL).is_ok());
+        t.read_only = false;
+        assert!(check_config(&t, &response, SOL).is_err());
+        t.lookup = Some(activity::Lookup {
+            codex: true,
+            dsh: true,
+            terms: vec![],
+            list_projects: true,
+            use_previous: false,
+        });
+        assert_eq!(task_params(&t, SOL, "xhigh")["sandbox"], "read-only");
+        assert!(check_config(&t, &response, SOL).is_ok());
+    }
+
     #[tokio::test]
     #[ignore]
     async fn live_search() {

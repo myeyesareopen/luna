@@ -30,7 +30,7 @@
     Brain,
     CircleDashed,
   } from 'lucide-svelte';
-  import Orb from './Orb.svelte';
+  import SpeechStage from './SpeechStage.svelte';
   import { controlSpeech, watchSpeech, type Speech } from './speech';
   import Rich from './Rich.svelte';
   import { visibleCardRect } from './chatRegion';
@@ -82,7 +82,7 @@
     hover = $state(false),
     moving = false,
     sending = $state(false),
-    allowWrite = $state(false),
+    allowFullAccess = $state(false),
     animating = $state(false);
   let input: HTMLTextAreaElement = $state()!,
     feed: HTMLElement = $state()!,
@@ -125,9 +125,10 @@
           : lastSignal || (hover ? 'hover' : 'idle'),
   );
   $effect(() => {
-    if (task && previous !== task.id) {
-      previous = task.id;
-      allowWrite = task.write;
+    const key = task && `${task.id}-${task.ts}-${task.read_only}`;
+    if (task && key && previous !== key) {
+      previous = key;
+      allowFullAccess = !task.read_only && !task.lookup;
     }
   });
   function toast(message: unknown) {
@@ -243,7 +244,7 @@
         text: content,
         project,
         root,
-        write: allowWrite,
+        write: allowFullAccess,
       })
     ) {
       if (text === content) text = '';
@@ -459,7 +460,7 @@
 <svelte:window onkeydown={key} />
 {#if orb}
   <button
-    class={['floating', { animating }]}
+    class={['floating', { animating, voicing: !!speech?.origin }]}
     aria-label="打开 Luna"
     title={speech?.enabled ? 'Luna · ' + speech.message : 'Luna · 点击展开，拖动移动'}
     onclick={orbClick}
@@ -473,11 +474,11 @@
       win('menu');
     }}
   >
-    <Orb {mood} {still} running={visible} />
-    {#if speech?.enabled}
+    <SpeechStage {mood} {still} {visible} status={speech} />
+    {#if speech?.enabled && !speech.origin}
       <span class={['mic-light', { offline: speech.phase === 'error' }]}></span>
     {/if}
-    {#if currentJobs.length}<span class={['counter', { waiting: !!approval }]}
+    {#if currentJobs.length && !speech?.origin}<span class={['counter', { waiting: !!approval }]}
         >{approval ? '!' : currentJobs.length}</span
       >{/if}
   </button>
@@ -580,11 +581,11 @@
               placeholder={busy(task) ? '补充要求…' : '继续这个任务…'}
             ></textarea>
             <div class="row">
-              {#if task.write || busy(task)}<span class="muted"
-                  >{task.write ? '项目内可写' : '只读'} · {task.name}</span
+              {#if task.lookup || busy(task)}<span class="muted"
+                  >{task.read_only || task.lookup ? '只读' : '完全访问'} · {task.name}</span
                 >
               {:else}<label class="muted"
-                  ><input type="checkbox" bind:checked={allowWrite} /> 允许修改项目文件</label
+                  ><input type="checkbox" bind:checked={allowFullAccess} /> 允许完全访问</label
                 >{/if}
               <button
                 class="send"

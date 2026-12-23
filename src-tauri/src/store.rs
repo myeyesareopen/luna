@@ -73,6 +73,15 @@ pub struct Task {
     pub name: String,
     pub root: String,
     pub thread: String,
+    /// Nonempty only for a native Codex worker. Empty for imported/legacy windows.
+    pub agent: String,
+    pub parent: String,
+    #[serde(skip)]
+    pub pending: Vec<String>,
+    #[serde(skip)]
+    pub pending_write: bool,
+    #[serde(skip)]
+    pub pending_read_only: bool,
     pub turn: String,
     pub model: String,
     pub effort: String,
@@ -82,7 +91,9 @@ pub struct Task {
     pub result: String,
     pub progress: Vec<String>,
     pub ts: u64,
+    /// Scheduling intent, independent of the Codex sandbox.
     pub write: bool,
+    pub read_only: bool,
     pub lookup: Option<crate::activity::Lookup>,
     pub usage: u64,
     pub window: u64,
@@ -95,6 +106,10 @@ pub struct Task {
     pub partial: String,
 }
 impl Task {
+    pub fn restricted(&self) -> bool {
+        self.read_only || self.lookup.is_some()
+    }
+
     pub fn busy(&self) -> bool {
         matches!(
             self.status.as_str(),

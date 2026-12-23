@@ -27,6 +27,8 @@ export type Task = {
   actual: string;
   approval: [string, string] | null;
   write: boolean;
+  read_only: boolean;
+  lookup: object | null;
 };
 export type Snapshot = {
   data: {

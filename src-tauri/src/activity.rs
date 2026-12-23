@@ -93,7 +93,7 @@ fn identifiers(text: &str) -> impl Iterator<Item = &str> {
         })
 }
 
-/// A lookup always goes through a fresh Sol thread. Local status is only
+/// A lookup always reads fresh evidence. Local status is only
 /// authoritative for one real Luna job, never for a previous status report.
 pub fn route(d: &Data, chat: &Chat, text: &str, decision: &mut V) -> Option<Lookup> {
     let action = s(&decision["action"]);
@@ -292,7 +292,13 @@ pub fn route(d: &Data, chat: &Chat, text: &str, decision: &mut V) -> Option<Look
             && !current.contains("会话")
             || current.contains("项目列表"),
     };
-    *decision = json!({"action":"lookup","title":clip(text,44),"project":"","write":false,"reply":"我先查一下。"});
+    let title = if !lookup.terms.is_empty() {
+        format!("{} · 进度核查", lookup.terms.join(" "))
+    } else {
+        clip(text, 32)
+    };
+    let agent_name = decision["agentName"].take();
+    *decision = json!({"action":"lookup","title":title,"agentName":agent_name,"project":"","write":false,"reply":"我先查一下。"});
     Some(lookup)
 }
 

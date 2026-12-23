@@ -19,12 +19,16 @@ static MENU_REQUESTED: AtomicBool = AtomicBool::new(false);
 static EXPANDING: AtomicBool = AtomicBool::new(false);
 const EXIT_FOR_UPDATE: &str = "--exit-for-update=";
 const VOICE_PREVIEW: &str = "--voice-preview";
+const ORB_SIZE: f64 = 86.;
 fn dock(a: &App, reset: bool) -> Result<()> {
+    if speech::orb_home(a).is_some() {
+        return Ok(());
+    }
     let orb = a.get_webview_window("main").context("小球不可用")?;
     let screen = orb.primary_monitor()?.context("没有可用屏幕")?;
     let area = screen.work_area();
     let scale = screen.scale_factor();
-    let side = (86. * scale).round() as u32;
+    let side = (ORB_SIZE * scale).round() as u32;
     orb.set_size(PhysicalSize::new(side, side))?;
     let size = orb.outer_size()?;
     let saved = store::home().join("position.json");
@@ -77,8 +81,8 @@ fn expand(a: &App) -> Result<()> {
         .context("没有可用屏幕")?;
     let r = m.work_area();
     let d = m.scale_factor();
-    let p = orb.outer_position()?;
-    let size = orb.outer_size()?;
+    let home = speech::orb_home(a);
+    let (p, size) = home.unwrap_or((orb.outer_position()?, orb.outer_size()?));
     let w = ((424. * d) as u32).min(r.size.width);
     // Keep the Windows IME toolbar clear of the composer at the lower screen edge.
     let margin = ((92. * d) as u32).min(r.size.height.saturating_sub((475. * d) as u32));
@@ -95,8 +99,10 @@ fn expand(a: &App) -> Result<()> {
     panel.set_size(PhysicalSize::new(w, h))?;
     panel.show()?;
     panel.set_focus()?;
-    orb.hide()?;
-    let _ = orb.emit("panel-close", ());
+    if home.is_none() {
+        orb.hide()?;
+        let _ = orb.emit("panel-close", ());
+    }
     let _ = panel.emit("panel-open", ());
     Ok(())
 }
@@ -105,9 +111,7 @@ fn collapse(a: &App) -> Result<()> {
         w.hide()?;
         let _ = w.emit("panel-close", ());
     }
-    if a.get_webview_window("speech")
-        .is_some_and(|s| s.is_visible().unwrap_or(false))
-    {
+    if speech::orb_home(a).is_some() {
         return Ok(());
     }
     if let Some(w) = a.get_webview_window("main") {
@@ -270,7 +274,7 @@ fn main() {
             speech::speech_status,
             speech::speech_action,
             speech::speech_project,
-            speech::speech_preview_result,
+            speech::speech_stage,
             window_action,
             chat_region,
             take_menu
@@ -355,7 +359,9 @@ fn main() {
                 api.prevent_close();
                 let _ = collapse(w.app_handle());
             }
-            tauri::WindowEvent::Moved(p) if w.label() == "main" => {
+            tauri::WindowEvent::Moved(p)
+                if w.label() == "main" && speech::orb_home(w.app_handle()).is_none() =>
+            {
                 let _ = std::fs::write(
                     store::home().join("position.json"),
                     format!("[{},{}]", p.x, p.y),

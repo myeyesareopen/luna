@@ -3,6 +3,7 @@
 mod audio;
 mod listen;
 mod stage;
+pub use stage::home as orb_home;
 
 use crate::{
     engine::{self, Feedback},
@@ -17,7 +18,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
         mpsc::RecvTimeoutError,
-        Mutex,
+        Condvar, Mutex,
     },
     thread,
     time::{Duration, Instant},
@@ -43,6 +44,8 @@ pub struct Service {
     generation: AtomicU64,
     status: Mutex<Status>,
     project: Mutex<(String, String)>,
+    flight: Mutex<Option<stage::Flight>>,
+    landing: Condvar,
 }
 
 pub fn enabled(app: &App) -> bool {
@@ -69,16 +72,38 @@ pub struct PreviewResult {
     diameter: f32,
     center_error: f32,
     reduced_motion: bool,
+    landing_error: f32,
+    size_error: f32,
+    speaking_drift: f32,
+    peak_scale: f32,
+    same_canvas: bool,
+    return_frames: u32,
 }
 
 #[tauri::command]
-pub fn speech_preview_result(app: App, window: tauri::WebviewWindow, result: PreviewResult) {
-    let status = speech_status(app);
-    if window.label() == "speech" && status.preview && status.phase == "follow" {
-        if let Ok(bytes) = serde_json::to_vec_pretty(&result) {
-            let _ = std::fs::write(store::home().join("voice-preview.json"), bytes);
+pub fn speech_stage(
+    app: App,
+    window: tauri::WebviewWindow,
+    id: u64,
+    landed: bool,
+    result: Option<PreviewResult>,
+) -> Result<(), String> {
+    let status = speech_status(app.clone());
+    if window.label() != "main" || status.origin.map(|o| o.id) != Some(id) {
+        return Ok(());
+    }
+    if !landed && status.phase != "returning" {
+        return stage::ready(&window, id).map_err(|e| e.to_string());
+    }
+    if landed && status.phase == "returning" {
+        stage::landed(&app.state::<Service>(), id);
+        if status.preview {
+            if let Some(bytes) = result.and_then(|data| serde_json::to_vec_pretty(&data).ok()) {
+                let _ = std::fs::write(store::home().join("voice-preview.json"), bytes);
+            }
         }
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -154,7 +179,6 @@ fn worker(app: App) {
                 }
             }
             session.status("returning", "");
-            thread::sleep(Duration::from_millis(690));
             stage::leave(&app);
             session.origin = None;
         }
@@ -210,7 +234,7 @@ impl Session<'_> {
     }
 
     fn volume(&self, value: f32) {
-        let _ = self.app.emit_to("speech", "speech-level", value);
+        let _ = self.app.emit_to("main", "speech-level", value);
     }
 
     fn enter(&mut self) -> Result<()> {
@@ -227,7 +251,6 @@ impl Session<'_> {
         }
         if detector.is_none() {
             self.status("loading", "正在加载本地语音");
-            stage::prepare(self.app)?;
             *detector = Some(Listener::new()?);
         }
         let listener = detector.as_mut().unwrap();

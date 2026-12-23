@@ -6,7 +6,7 @@ export type Speech = {
   preview: boolean;
   phase: string;
   message: string;
-  origin: { x: number; y: number; side: number } | null;
+  origin: { id: number; x: number; y: number; side: number } | null;
 };
 
 export const controlSpeech = (action: string) => invoke('speech_action', { action });
