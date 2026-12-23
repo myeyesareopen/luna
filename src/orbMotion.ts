@@ -1,15 +1,6 @@
-// Relative to the shorter side of the monitor. The core fills 65.6% of the canvas.
-export const stageSide = 0.3 / 0.656;
+export const activeScale = 1.25;
 
-export function pose(origin: { x: number; y: number; side: number }, travel: number) {
-  const rest = 1 - travel;
-  const scale = travel + (origin.side / stageSide) * rest;
-  const x = (origin.x - 0.5) * 100 * rest;
-  const y = (origin.y - 0.5) * 100 * rest;
-  return 'translate3d(' + x + 'vw,' + y + 'vh,0) scale(' + scale + ')';
-}
-
-// Smooth both endpoints without overshoot, including when a flight is interrupted.
+// Smooth both endpoints without overshoot, even when speech is interrupted.
 export function ease(t: number) {
   const x = Math.min(1, Math.max(0, t));
   return x * x * (3 - 2 * x);

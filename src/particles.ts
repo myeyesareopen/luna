@@ -96,8 +96,9 @@ export function renderOrb(
     antialias: false,
     powerPreference: 'low-power',
   });
-  let side = 224;
-  renderer.setSize(side, side, false);
+  // The docked orb only grows to 108 CSS pixels. Keep one drawing buffer
+  // throughout activation so the particles retain their brightness and phase.
+  renderer.setSize(224, 224, false);
   renderer.setClearColor(0, 0);
   const scene = new Scene(),
     cam = new OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
@@ -143,22 +144,15 @@ export function renderOrb(
   function render(t: number) {
     const { mood, running, still, energy, travel } = state();
     const active = travel > 0 || mood === 'busy' || mood === 'hover';
-    const resolution = travel > 0 ? 640 : 224;
     if (
       running &&
       !document.hidden &&
       ((!still && !motion.matches && t - last >= 1000 / (active ? 55 : 19) - 2) ||
-        previous !== mood ||
-        side !== resolution)
+        previous !== mood)
     ) {
-      if (side !== resolution) {
-        side = resolution;
-        renderer.setSize(side, side, false);
-      }
       const dt = Math.min(0.1, (t - last) / 1000);
       const freeze = still || motion.matches;
       if (!freeze) uniforms.time.value += dt * (travel ? 1 + travel * 0.2 : active ? 2.1 : 1);
-      uniforms.density.value = side * ((1 - travel) * (1.52 / 224) + travel * (3.05 / 640));
       uniforms.energy.value = energy;
       const thinking = mood === 'thinking' ? 1 : 0;
       uniforms.thinking.value +=

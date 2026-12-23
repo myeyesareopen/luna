@@ -55,11 +55,11 @@
       radial-gradient(ellipse at 66% 80%, #885dfd6e, transparent 50%),
       radial-gradient(circle, #11284d 0%, #07142f 51%, #0b2f52 78%, #54e7ee 94%);
     box-shadow:
-      inset 0 0 0 calc(1.16cqw - var(--travel) * 1cqw) #8ceaff7a,
+      inset 0 0 0 calc(1.16cqw - var(--travel) * 0.25cqw) #8ceaff7a,
       inset 1cqw 1.8cqw 6.5cqw #64faff80,
       inset -1.7cqw -2.4cqw 6.5cqw #794bffbd,
-      0 0 calc(11.63cqw - var(--travel) * 7.25cqw) #38d8fe82,
-      0 0 calc(20.93cqw - var(--travel) * 10cqw) #3a78fd44;
+      0 0 calc(11.63cqw - var(--travel) * 2.3cqw) #38d8fe82,
+      0 0 calc(20.93cqw - var(--travel) * 4.2cqw) #3a78fd44;
   }
   canvas {
     position: absolute;

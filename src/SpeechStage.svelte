@@ -3,7 +3,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { invoke } from '@tauri-apps/api/core';
   import { controlSpeech, type Speech } from './speech';
-  import { ease, pose, stageSide, VoiceEnvelope } from './orbMotion';
+  import { activeScale, ease, VoiceEnvelope } from './orbMotion';
   import Orb from './Orb.svelte';
 
   interface Props {
@@ -23,7 +23,6 @@
   let amplitude = $state(0);
   let volume = 0;
   let reduced = $state(false);
-  const expanded = matchMedia('(min-width: 180px) and (min-height: 180px)');
 
   onMount(() => {
     const meter = listen<number>(
@@ -36,14 +35,13 @@
     return () => void meter.then((off) => off());
   });
 
-  // One animation per flight, not per status update. The original Orb stays mounted.
+  // Keep the same canvas and fixed center across all voice phases.
   $effect(() => {
     const id = flightId;
     if (id) return untrack(() => fly(id));
   });
 
   function fly(id: number) {
-    const origin = status!.origin!;
     reduced = still || matchMedia('(prefers-reduced-motion: reduce)').matches;
     const envelope = new VoiceEnvelope();
     const canvas = surface.querySelector('canvas');
@@ -54,6 +52,8 @@
       thinkingFrames: 0,
       focused: false,
       diameter: 0,
+      activeScale: 1,
+      listeningDrift: 0,
       centerError: 0,
       reducedMotion: reduced,
       landingError: 0,
@@ -71,8 +71,6 @@
     let stopped = false;
     volume = 0;
     travel = 0;
-    flight.style.setProperty('--pose', pose(origin, 0));
-    // Install the exact docked pose before Windows expands this same webview.
     void invoke('speech_stage', { id, landed: false })
       .then(() => {
         if (!stopped) frame = requestAnimationFrame(animate);
@@ -83,10 +81,6 @@
 
     function animate(t: number) {
       const leaving = phase === 'returning';
-      if (!expanded.matches && !leaving) {
-        frame = requestAnimationFrame(animate);
-        return;
-      }
       if (!start) start = last = t;
       const dt = t - last;
       last = t;
@@ -94,13 +88,14 @@
         retreat = t;
         turnAt = travel;
       }
-      const position = leaving
-        ? turnAt * (1 - ease((t - retreat) / (reduced ? 150 : 820)))
-        : ease((t - start) / (reduced ? 150 : 960));
+      const position = reduced
+        ? Number(!leaving)
+        : leaving
+          ? turnAt * (1 - ease((t - retreat) / 270))
+          : ease((t - start) / 340);
       if (position !== travel) {
         travel = position;
-        flight.style.setProperty('--pose', pose(origin, reduced && position > 0 ? 1 : position));
-        if (reduced) flight.style.opacity = String(position);
+        flight.style.transform = 'scale(' + (1 + (activeScale - 1) * travel) + ')';
       }
       const talking = phase === 'listening' || phase === 'speaking';
       amplitude = envelope.sample(talking && !reduced ? volume : 0, dt) * travel;
@@ -109,7 +104,13 @@
       surface.style.transform = 'scale(' + scale + ')';
       if (status?.preview) {
         stats.focused ||= document.hasFocus();
-        if (phase === 'listening') stats.input = Math.max(stats.input, amplitude);
+        if (phase === 'listening') {
+          stats.input = Math.max(stats.input, amplitude);
+          stats.listeningDrift = Math.max(
+            stats.listeningDrift,
+            centerOffset(surface.getBoundingClientRect()),
+          );
+        }
         if (phase === 'thinking') stats.thinkingFrames++;
         if (phase === 'speaking') {
           stats.output = Math.max(stats.output, amplitude);
@@ -121,7 +122,8 @@
         }
         if (phase === 'follow' && !stats.diameter) {
           const box = flight.getBoundingClientRect();
-          stats.diameter = (box.width * 0.656) / Math.min(innerWidth, innerHeight);
+          stats.diameter = box.width * 0.656;
+          stats.activeScale = box.width / before.width;
           stats.centerError = centerOffset(box);
         }
         if (leaving) stats.returnFrames++;
@@ -139,11 +141,7 @@
     function landed() {
       if (status?.preview) {
         const box = flight.getBoundingClientRect();
-        stats.landingError =
-          Math.hypot(
-            box.x + box.width / 2 - origin.x * innerWidth,
-            box.y + box.height / 2 - origin.y * innerHeight,
-          ) * devicePixelRatio;
+        stats.landingError = centerOffset(box) * devicePixelRatio;
         stats.sizeError = Math.abs(box.width - before.width) * devicePixelRatio;
         stats.sameCanvas = !!canvas && canvas === surface.querySelector('canvas');
       }
@@ -155,8 +153,7 @@
       cancelAnimationFrame(frame);
       amplitude = travel = 0;
       surface.style.removeProperty('transform');
-      flight.style.removeProperty('opacity');
-      flight.style.removeProperty('--pose');
+      flight.style.removeProperty('transform');
     };
   }
 </script>
@@ -172,7 +169,7 @@
     },
   ]}
 >
-  <div class="flight" bind:this={flight} style:--side={stageSide * 100 + 'vmin'}>
+  <div class="flight" bind:this={flight}>
     <div class="surface" bind:this={surface}>
       {#if live}<div class="bloom" style:opacity={(0.22 + amplitude * 0.58) * travel}></div>{/if}
       <Orb
@@ -187,26 +184,29 @@
         <div class="orbit second"></div>
       {/if}
     </div>
-    {#if live}
-      <div class="caption">
-        <div class="label" role="status">
-          {#if phase === 'thinking'}
-            <span class="dots"
-              >{#each [0, 1, 2] as i}<i style:animation-delay={i * 0.16 + 's'}></i>{/each}</span
-            >
-          {:else if phase === 'follow'}
-            <span class="timer"></span>
-          {:else if phase !== 'error'}
-            <span class="sound"
-              >{#each [7, 15, 21, 12, 6] as h}<i style:height={4 + amplitude * h + 'px'}
-                ></i>{/each}</span
-            >
-          {/if}
-          {status?.preview ? '预览 · ' : ''}{status?.message || ''}
-        </div>
-      </div>
-    {/if}
   </div>
+  {#if live}
+    <div
+      class={['caption', { above: status?.origin?.above }]}
+      style:--shift={(status?.origin?.captionShift ?? 0) + 'px'}
+    >
+      <div class="label" role="status">
+        {#if phase === 'thinking'}
+          <span class="dots"
+            >{#each [0, 1, 2] as i}<i style:animation-delay={i * 0.16 + 's'}></i>{/each}</span
+          >
+        {:else if phase === 'follow'}
+          <span class="timer"></span>
+        {:else if phase !== 'error'}
+          <span class="sound"
+            >{#each [7, 15, 21, 12, 6] as h}<i style:height={4 + amplitude * h + 'px'}
+              ></i>{/each}</span
+          >
+        {/if}
+        <span class="text">{status?.preview ? '预览 · ' : ''}{status?.message || ''}</span>
+      </div>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -228,14 +228,6 @@
   .moving .flight,
   .moving .surface {
     will-change: transform;
-  }
-  /* Shrinking the native window restores the 86px layout in that same frame. */
-  @media (min-width: 180px) and (min-height: 180px) {
-    .moving .flight {
-      width: var(--side);
-      height: var(--side);
-      transform: var(--pose);
-    }
   }
   .bloom {
     position: absolute;
@@ -259,10 +251,10 @@
   .orbit::after {
     content: '';
     position: absolute;
-    width: 1.5%;
+    width: 3px;
     aspect-ratio: 1;
-    top: 49.25%;
-    right: -0.75%;
+    top: calc(50% - 1.5px);
+    right: -1.5px;
     border-radius: 50%;
     background: #edffff;
     box-shadow:
@@ -274,12 +266,12 @@
   }
   .first {
     background: conic-gradient(from 90deg, transparent 70%, #80ffff);
-    mask-image: radial-gradient(closest-side, transparent 98.6%, black 99.3%);
+    mask-image: radial-gradient(closest-side, transparent 96%, black 98.5%);
   }
   .second {
     inset: 7%;
     background: conic-gradient(from 90deg, #cbb6ff, transparent 30%);
-    mask-image: radial-gradient(closest-side, transparent 99%, black 99.5%);
+    mask-image: radial-gradient(closest-side, transparent 96.5%, black 98.5%);
   }
   .thinking .first {
     animation: spin 1.65s linear infinite;
@@ -289,14 +281,19 @@
   }
   .caption {
     position: absolute;
-    top: 99%;
-    width: 100%;
+    top: calc(50% + 54px);
+    left: calc(50% - 76px + var(--shift));
+    width: 152px;
     display: flex;
     justify-content: center;
-    transition: opacity 0.22s;
+    transition: opacity 0.15s;
+  }
+  .caption.above {
+    top: auto;
+    bottom: calc(50% + 54px);
   }
   .moving:not(.returning) .caption {
-    animation: appear 0.38s 0.53s backwards;
+    animation: appear 0.2s 0.12s backwards;
   }
   .returning .caption {
     opacity: 0;
@@ -304,33 +301,43 @@
   .label {
     display: flex;
     align-items: center;
-    gap: 10px;
-    white-space: nowrap;
-    padding: 8px 17px;
-    font-size: 14px;
-    letter-spacing: 0.6px;
+    gap: 6px;
+    max-width: 100%;
+    padding: 5px 10px;
+    font-size: 12px;
+    line-height: 16px;
+    letter-spacing: 0.2px;
     color: #f0f8ff;
     background: #0a1730eb;
     border: 1px solid #a8d7ff42;
     border-radius: 28px;
-    box-shadow: 0 7px 24px #040e2533;
+    box-shadow: 0 3px 9px #040e2533;
+  }
+  .text {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
   }
   .sound,
   .dots {
     display: flex;
-    height: 21px;
+    height: 17px;
+    flex-shrink: 0;
     align-items: center;
-    gap: 3px;
+    gap: 2px;
     color: #7ff6ee;
   }
   i {
-    width: 3px;
+    width: 2px;
     border-radius: 9px;
     background: currentColor;
   }
   .dots i {
-    width: 4px;
-    height: 4px;
+    width: 3px;
+    height: 3px;
     color: #ceb6ff;
     animation: hop 1s ease-in-out infinite;
   }

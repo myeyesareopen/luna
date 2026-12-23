@@ -70,6 +70,8 @@ pub struct PreviewResult {
     thinking_frames: u32,
     focused: bool,
     diameter: f32,
+    active_scale: f32,
+    listening_drift: f32,
     center_error: f32,
     reduced_motion: bool,
     landing_error: f32,
