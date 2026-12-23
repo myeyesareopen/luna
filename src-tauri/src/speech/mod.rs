@@ -1,7 +1,8 @@
-//! Local speech sessions run on a single worker. Only confirmed text reaches
-//! the normal foreground request path. No samples cross the webview boundary.
+//! A single worker owns capture and playback. The synthesizer produces PCM
+//! in the background. No samples cross the webview boundary.
 mod audio;
 mod listen;
+mod speak;
 mod stage;
 pub use stage::home as orb_home;
 
@@ -14,10 +15,11 @@ use audio::{level, synthesize, Mic, Playback};
 use listen::{Listener, FRAME};
 use serde::Serialize;
 use serde_json::json;
+use speak::{Clip, Speaker};
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
-        mpsc::RecvTimeoutError,
+        mpsc::{Receiver, RecvTimeoutError},
         Condvar, Mutex,
     },
     thread,
@@ -264,6 +266,7 @@ impl Session<'_> {
             return self.demo(listener);
         }
 
+        let mut speaker = None;
         // A microphone is owned only by capture(). It is physically dropped before
         // submitting, waiting or playing a reply. New streams have no echo backlog.
         while self.valid() {
@@ -281,14 +284,18 @@ impl Session<'_> {
                 }
                 Command::Message => {}
             }
+            // Load in parallel with Codex, then reuse the model for follow-ups.
+            let voice = speaker.get_or_insert_with(Speaker::start);
             let Some(reply) = self.ask(text)? else {
                 return Ok(());
             };
             if !self.valid() || engine::current_chat(self.app) != self.chat {
                 return Ok(());
             }
-            self.play(&reply)?;
-            if !self.pause(Duration::from_millis(380)) {
+            self.play(voice.speak(&spoken(&reply))?)?;
+            if !self.pause(Duration::from_millis(380))
+                || engine::current_chat(self.app) != self.chat
+            {
                 return Ok(());
             }
             listener.reset();
@@ -348,7 +355,7 @@ impl Session<'_> {
                     first = false;
                     talking = false;
                     deadline = Instant::now() + FOLLOW_UP;
-                    self.status("follow", "我在，请说");
+                    self.status("follow", "我在");
                 }
                 if !listener.talking() && Instant::now() > deadline {
                     return Ok(None);
@@ -389,19 +396,40 @@ impl Session<'_> {
         Ok(None)
     }
 
-    fn play(&self, text: &str) -> Result<()> {
-        let samples = synthesize(&spoken(text)).context("无法合成语音，请检查中文语音包")?;
-        if !self.valid() {
-            return Ok(());
+    fn play(&self, clips: Receiver<Result<Clip>>) -> Result<()> {
+        let active =
+            || self.valid() && (self.preview || self.chat == engine::current_chat(self.app));
+        let mut started = false;
+        while active() {
+            let clip = match clips.recv_timeout(STEP) {
+                Ok(clip) => clip.context("无法合成语音，请检查本地模型和中文语音包")?,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    ensure!(started, "未生成语音");
+                    break;
+                }
+            };
+            if !active() {
+                break;
+            }
+            let out = Playback::start(&clip.samples, clip.rate)
+                .context("无法播放，请检查默认输出设备")?;
+            if !started {
+                let caption = if clip.rate == audio::RATE {
+                    "正在回答（系统语音）"
+                } else {
+                    "正在回答"
+                };
+                self.status("speaking", caption);
+                started = true;
+            }
+            while active() {
+                let Some(value) = out.meter()? else { break };
+                self.volume(value);
+                thread::sleep(STEP);
+            }
+            self.volume(0.);
         }
-        let out = Playback::start(&samples).context("无法播放，请检查默认输出设备")?;
-        self.status("speaking", "正在回答");
-        while self.valid() {
-            let Some(value) = out.meter()? else { break };
-            self.volume(value);
-            thread::sleep(STEP);
-        }
-        self.volume(0.);
         Ok(())
     }
 
@@ -434,7 +462,10 @@ impl Session<'_> {
                 if !self.pause(Duration::from_millis(1500)) {
                     return Ok(());
                 }
-                self.play("我在。你可以直接接着问，不用再叫我的名字。")?;
+                self.play(speak::acknowledgement())?;
+                if !self.valid() {
+                    return Ok(());
+                }
                 self.status("follow", "自检完成");
                 self.pause(Duration::from_secs(2));
                 return Ok(());

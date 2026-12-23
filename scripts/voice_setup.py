@@ -12,6 +12,7 @@ ORIGIN = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
 LIB = "sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib"
 KWS = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
 ASR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
+TTS = "kokoro-multi-lang-v1_1"
 VAD = "silero_vad.onnx"
 
 
@@ -49,12 +50,12 @@ def extract(archive, files):
         raise ValueError(f"Missing files in {archive.name}: {list(files)}")
 
 
-def install_models(tag, model, sha, files):
+def install_models(tag, model, sha, prefix, files):
     def valid():
         return all(digest(MODELS / name) == checksum for name, checksum in files.items())
     if not valid():
         archive = fetch(f"{tag}/{model}.tar.bz2", sha)
-        extract(archive, {model + "/" + name[4:]: MODELS / name for name in files})
+        extract(archive, {model + "/" + name.removeprefix(prefix): MODELS / name for name in files})
         if not valid():
             raise ValueError(f"Incomplete models: {model}")
 
@@ -74,16 +75,28 @@ for name in names:
     if name.endswith(".dll") and digest(runtime / name) != digest(libdir / name):
         shutil.copyfile(libdir / name, runtime / name)
 
-install_models("kws-models", KWS, "68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6", {
+install_models("kws-models", KWS, "68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6", "kws-", {
     "kws-decoder-epoch-13-avg-2-chunk-8-left-64.onnx": "63a22dd60f40fff082ac3e09afa507f6787da36df76ded2fbe145fa233e22c21",
     "kws-encoder-epoch-13-avg-2-chunk-8-left-64.int8.onnx": "2ca84d6bfe73e1ea3c9c49f600f7cad1c9ddd423c53c906b8bfe802444dd78d5",
     "kws-joiner-epoch-13-avg-2-chunk-8-left-64.int8.onnx": "190d4067b4cc20b72a42a1916e69d92052000fb7051a427ebb1bc72a69207dc1",
     "kws-tokens.txt": "2d3f32311f9b692b964da3c90e830258d3e78e013cb0c992dbfb15cd5a1a71b0",
 })
-install_models("asr-models", ASR, "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e", {
+install_models("asr-models", ASR, "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e", "asr-", {
     "asr-model.int8.onnx": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
     "asr-tokens.txt": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
     "asr-LICENSE": "221c6df10b0931a5629adad671ea48fb7747e034c414b6d2bfa275bc3dd4ea17",
+})
+(MODELS / "kokoro").mkdir(exist_ok=True)
+install_models("tts-models", TTS, "b78e1ac42b852e839cceaafbe88f66806bf5860992d1d7b9a3f2ad1198427aed", "kokoro/", {
+    "kokoro/model.onnx": "99db0bc8fd0c5033d249fe922db16768b71b4a6b26cfd93d206fbf66c76efb5f",
+    "kokoro/voices.bin": "e64a5a581d8c2a350d848f51c3121657cd83aa07ed6109172177345874a7244c",
+    "kokoro/tokens.txt": "931ab2df2400cd65d580a22402024c2347ced8ae9ea300e545144b1aacc48e14",
+    "kokoro/lexicon-zh.txt": "fea060803db3e59193987f1a3436f56917bda09f3b3595b6588e46ae60cebf93",
+    "kokoro/lexicon-us-en.txt": "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14",
+    "kokoro/date-zh.fst": "eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718",
+    "kokoro/phone-zh.fst": "1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7",
+    "kokoro/number-zh.fst": "743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd",
+    "kokoro/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
 })
 vad_sha = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
 if digest(MODELS / VAD) != vad_sha:

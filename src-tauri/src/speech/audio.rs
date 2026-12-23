@@ -1,5 +1,4 @@
-//! Windows SAPI renders plain text directly into an in-memory PCM stream.
-//! The very same samples drive both playback and the volume meter.
+//! Microphone input, SAPI test/fallback voice and metered PCM playback.
 use anyhow::{ensure, Context, Result};
 use windows::{
     core::{w, GUID, HSTRING, PCWSTR},
@@ -214,14 +213,14 @@ pub struct Playback {
 }
 
 impl Playback {
-    pub fn start(pcm: &[f32]) -> Result<Self> {
+    pub fn start(pcm: &[f32], source_rate: i32) -> Result<Self> {
         let device = cpal::default_host()
             .default_output_device()
             .context("没有音频输出设备")?;
         let cfg = device.default_output_config()?;
         let config = cfg.config();
         let rate = config.sample_rate as usize;
-        let samples = LinearResampler::create(RATE, rate as i32)
+        let samples = LinearResampler::create(source_rate, rate as i32)
             .context("无法转换播放格式")?
             .resample(pcm, true);
         let limit = Instant::now() + Duration::from_secs(4 + (samples.len() / rate) as u64);

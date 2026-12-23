@@ -12,7 +12,7 @@ pub const FRAME: usize = 512;
 const PREROLL: usize = 56 * FRAME;
 const KEYWORDS: &str = "l ù n à @露娜\nL UW1 N AH0 @LUNA\nl ù n a @露娜\nl ú n à @卢娜\nl ū n à @Luna\nL UW1 n à @Luna\n";
 
-fn directory() -> Result<PathBuf> {
+pub(super) fn directory() -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
     for parent in exe.ancestors().skip(1).take(5) {
         let dir = parent.join("voice-models");
@@ -30,7 +30,7 @@ fn directory() -> Result<PathBuf> {
     anyhow::bail!("缺少语音模型，请运行 npm.cmd run voice:setup")
 }
 
-fn runtime() -> Result<()> {
+pub(super) fn runtime() -> Result<()> {
     use std::sync::OnceLock;
     use windows::core::HSTRING;
     use windows::Win32::System::LibraryLoader::*;
