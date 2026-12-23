@@ -14,6 +14,7 @@ pub fn candidates<'a>(d: &'a Data, c: &Chat, lock: &str, text: &str) -> Vec<&'a 
         .iter()
         .filter(|t| {
             !t.private
+                && !t.legacy
                 && (lock.is_empty() || t.project == lock)
                 && (t.chat == c.id || !t.name.is_empty())
         })
@@ -80,7 +81,7 @@ pub fn window_requested(text: &str, decision: &V) -> bool {
     ) {
         return false;
     }
-    if !w.contains("codex")
+    if !w.contains("dsh")
         && any(
             &w,
             &[
@@ -101,7 +102,7 @@ pub fn window_requested(text: &str, decision: &V) -> bool {
     {
         return false;
     }
-    let w = w.replace("codex", "");
+    let w = w.replace("dsh", "");
     ["窗口", "对话", "聊天", "会话", "thread", "window"]
         .iter()
         .any(|noun| {
@@ -161,7 +162,6 @@ pub fn agent_name(d: &V, title: &str, k: &str) -> String {
 
 fn same_lookup(a: &Lookup, b: &Lookup) -> bool {
     a.dsh == b.dsh
-        && a.codex == b.codex
         && a.list_projects == b.list_projects
         && (a.terms == b.terms
             || b.use_previous
@@ -246,7 +246,7 @@ pub fn route_followup(
     let allowed = |t: &&Task| {
         !t.private
             && t.status != "unknown"
-            && (t.busy() || !t.thread.is_empty())
+            && (t.busy() || !t.session.is_empty())
             && (lock.is_empty() || lock == t.project && (root.is_empty() || root == t.root))
             && (!lock.is_empty()
                 || lookup.is_some()
@@ -271,10 +271,7 @@ pub fn route_followup(
         });
     let target = if let Some(q) = lookup {
         choices.iter().copied().find(|t| {
-            !t.agent.is_empty()
-                && !t.busy()
-                && t.chat == c.id
-                && t.lookup.as_ref().is_some_and(|old| same_lookup(old, q))
+            !t.busy() && t.chat == c.id && t.lookup.as_ref().is_some_and(|old| same_lookup(old, q))
         })
     } else {
         let explicit = any(
@@ -330,13 +327,12 @@ pub fn route_followup(
                             .any(|v| !v.is_empty() && text.contains(v.as_str()))
                         || d.aliases.get(&t.project).is_some_and(|a| text.contains(a)));
             let compatible = match action.as_str() {
-                "computer" => t.model == TERRA,
-                "task" => t.model != TERRA,
-                "continue" if decision["computerTask"] == true => t.model == TERRA,
+                "computer" => t.computer,
+                "task" => !t.computer,
+                "continue" if decision["computerTask"] == true => t.computer,
                 _ => true,
             };
-            let read_only_followup =
-                action == "continue" && decision["write"] != true && !t.agent.is_empty();
+            let read_only_followup = action == "continue" && decision["write"] != true;
             related && compatible && (t.lookup.is_none() || read_only_followup)
         })
     };
@@ -368,10 +364,9 @@ mod tests {
             name: "账本".into(),
             title: "修复价格".into(),
             agent: "fix_price".into(),
-            parent: "p".into(),
             project: "a".into(),
-            model: SOL.into(),
-            thread: "worker".into(),
+            model: MODEL.into(),
+            session: "worker".into(),
             status: "done".into(),
             ..Default::default()
         });
@@ -432,7 +427,7 @@ mod tests {
         let d = example();
         for text in [
             "请另开一个窗口继续刚才的修复",
-            "新开一个 Codex 会话做这件事",
+            "新开一个 DSH 会话做这件事",
             "用新对话写一个脚本",
         ] {
             assert!(window_requested(text, &json!({})));
@@ -465,7 +460,6 @@ mod tests {
     fn isolated_lookup_targets() {
         let mut q = Lookup {
             dsh: true,
-            codex: false,
             terms: vec!["minetheasic".into()],
             list_projects: false,
             use_previous: false,
@@ -474,9 +468,9 @@ mod tests {
         next.use_previous = true;
         next.terms = vec!["minetheasic-demo".into()];
         assert!(same_lookup(&q, &next));
-        q.codex = true;
+        q.dsh = false;
         assert!(!same_lookup(&q, &next));
-        q.codex = false;
+        q.dsh = true;
         next.terms = vec!["another-project".into()];
         assert!(!same_lookup(&q, &next));
     }
@@ -493,10 +487,10 @@ mod tests {
             "translate_text_f203e8ac"
         );
         let old: Task = serde_json::from_value(json!({"thread":"old"})).unwrap();
-        assert!(old.agent.is_empty() && old.parent.is_empty());
+        assert!(old.agent.is_empty() && old.session.is_empty());
         let saved = serde_json::to_value(example()).unwrap();
         let restored: Data = serde_json::from_value(saved).unwrap();
         assert_eq!(restored.tasks[0].agent, "fix_price");
-        assert_eq!(restored.tasks[0].parent, "p");
+        assert_eq!(restored.tasks[0].session, "worker");
     }
 }

@@ -284,7 +284,7 @@ impl Session<'_> {
                 }
                 Command::Message => {}
             }
-            // Load in parallel with Codex, then reuse the model for follow-ups.
+            // Load in parallel with DSH, then reuse the model for follow-ups.
             let voice = speaker.get_or_insert_with(Speaker::start);
             let Some(reply) = self.ask(text)? else {
                 return Ok(());
@@ -350,7 +350,7 @@ impl Session<'_> {
                     if !content.is_empty() {
                         return Ok(Some(content));
                     }
-                    // A standalone wake word must not create an empty Codex turn.
+                    // A standalone wake word must not create an empty DSH turn.
                     // Keep the open stream and buffered samples for the next phrase.
                     first = false;
                     talking = false;

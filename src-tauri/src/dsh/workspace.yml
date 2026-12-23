@@ -1,0 +1,4 @@
+- id: tool-pwsh
+  config:
+    enableRunInBackground: false
+    promoteOnTimeout: false

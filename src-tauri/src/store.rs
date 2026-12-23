@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -7,9 +7,14 @@ use std::{
     time::SystemTime,
 };
 use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
-pub const LUNA: &str = "gpt-6-luna";
-pub const SOL: &str = "gpt-6.2-sol";
-pub const TERRA: &str = "gpt-6.1-terra";
+pub const MODEL: &str = "deepseek-v4.1-flash";
+pub const ROUTE_EFFORT: &str = "low";
+pub const WORK_EFFORT: &str = "xhigh";
+
+pub fn s(v: &serde_json::Value) -> &str {
+    v.as_str().unwrap_or_default()
+}
+
 pub fn id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
@@ -72,17 +77,19 @@ pub struct Task {
     pub project: String,
     pub name: String,
     pub root: String,
-    pub thread: String,
-    /// Nonempty only for a native Codex worker. Empty for imported/legacy windows.
+    pub session: String,
     pub agent: String,
-    pub parent: String,
+    pub computer: bool,
+    pub legacy: bool,
+    pub session_role: String,
+    pub session_root: String,
     #[serde(skip)]
     pub pending: Vec<String>,
     #[serde(skip)]
     pub pending_write: bool,
     #[serde(skip)]
     pub pending_read_only: bool,
-    pub turn: String,
+    pub run_id: String,
     pub model: String,
     pub effort: String,
     pub status: String,
@@ -91,14 +98,13 @@ pub struct Task {
     pub result: String,
     pub progress: Vec<String>,
     pub ts: u64,
-    /// Scheduling intent, independent of the Codex sandbox.
+    /// Scheduling intent. Actual access is enforced by the DSH process.
     pub write: bool,
     pub read_only: bool,
     pub lookup: Option<crate::activity::Lookup>,
     pub usage: u64,
     pub window: u64,
     pub checkpoint: String,
-    pub actual: String,
     pub private: bool,
     #[serde(skip_deserializing)]
     pub approval: Option<(String, String)>,
@@ -129,6 +135,7 @@ impl Task {
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Data {
+    pub projects: Vec<Project>,
     pub chats: Vec<Chat>,
     pub tasks: Vec<Task>,
     pub memories: Vec<Memory>,
@@ -199,6 +206,37 @@ impl Data {
             c.through = c.messages.len();
         }
     }
+    fn import_history(&mut self) {
+        // Keep archived messages for display, outside automatic routing and summaries.
+        self.forget_context();
+        for t in &mut self.tasks {
+            // An archived task can only start a fresh session after explicit selection.
+            t.legacy = true;
+            if t.checkpoint.is_empty() {
+                t.checkpoint = format!("{}\n{}", t.title, clip(&t.result, 1500));
+            }
+            t.session.clear();
+            t.agent.clear();
+            t.run_id.clear();
+            t.model.clear();
+            t.effort.clear();
+            if t.project.is_empty() || t.root.is_empty() {
+                continue;
+            }
+            if let Some(p) = self.projects.iter_mut().find(|p| p.id == t.project) {
+                if !p.roots.contains(&t.root) {
+                    p.roots.push(t.root.clone());
+                }
+            } else {
+                self.projects.push(Project {
+                    id: t.project.clone(),
+                    name: t.name.clone(),
+                    roots: vec![t.root.clone()],
+                });
+            }
+        }
+        self.prepare();
+    }
     pub fn prepare(&mut self) {
         if !self.chats.iter().any(|c| c.id == self.active) {
             self.new_chat(false)
@@ -259,6 +297,76 @@ pub struct Vault {
     pub key: String,
 }
 impl Vault {
+    /// Import each encrypted profile separately. Never open the original for writing.
+    pub fn local(dir: &Path, selection: Option<&str>) -> Result<(Self, Data, Vec<String>)> {
+        std::fs::create_dir_all(dir)?;
+        let dest = dir.join("luna-dsh.db");
+        let mut db = Connection::open(&dest)?;
+        db.execute_batch("PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS profiles(account TEXT PRIMARY KEY, payload BLOB NOT NULL, updated INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS local_state(id INTEGER PRIMARY KEY CHECK(id=1), active TEXT NOT NULL);")?;
+        let tx = db.transaction()?;
+        let current: Option<String> = tx
+            .query_row("SELECT active FROM local_state WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let mut active = current.unwrap_or_default();
+        if active.is_empty() {
+            let old = dir.join("luna.db");
+            if old.is_file() {
+                let src =
+                    Connection::open_with_flags(old, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                let mut stmt =
+                    src.prepare("SELECT payload,updated FROM profiles ORDER BY updated DESC")?;
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    let bytes: Vec<u8> = row.get(0)?;
+                    let mut data: Data = serde_json::from_slice(&protect(&bytes, false)?)?;
+                    data.import_history();
+                    let raw = serde_json::to_vec(&data)?;
+                    let cipher = protect(&raw, true)?;
+                    ensure!(protect(&cipher, false)? == raw, "迁移校验失败，原库保留");
+                    let key = id();
+                    if active.is_empty() {
+                        active = key.clone();
+                    }
+                    tx.execute(
+                        "INSERT INTO profiles VALUES (?1,?2,?3)",
+                        params![key, cipher, row.get::<_, i64>(1)?],
+                    )?;
+                }
+            }
+            if active.is_empty() {
+                active = id();
+                let bytes = protect(&serde_json::to_vec(&Data::default())?, true)?;
+                tx.execute(
+                    "INSERT INTO profiles VALUES (?1,?2,?3)",
+                    params![active, bytes, now()],
+                )?;
+            }
+        }
+        let keys = tx
+            .prepare("SELECT account FROM profiles ORDER BY rowid")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let key = selection.unwrap_or(&active).to_owned();
+        ensure!(
+            keys.contains(&key) && uuid::Uuid::parse_str(&key).is_ok(),
+            "本地档案不可用"
+        );
+        let payload: Vec<u8> = tx.query_row(
+            "SELECT payload FROM profiles WHERE account=?1",
+            [&key],
+            |r| r.get(0),
+        )?;
+        let mut data: Data = serde_json::from_slice(&protect(&payload, false)?)?;
+        data.prepare();
+        tx.execute("INSERT OR REPLACE INTO local_state VALUES(1,?1)", [&key])?;
+        tx.commit()?;
+        Ok((Self { db, key }, data, keys))
+    }
+
+    #[cfg(test)]
     pub fn open(path: &Path, key: String) -> Result<(Self, Data)> {
         let db = Connection::open(path)?;
         db.execute_batch("PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS profiles(account TEXT PRIMARY KEY, payload BLOB NOT NULL, updated INTEGER NOT NULL);")?;
@@ -298,6 +406,49 @@ impl Vault {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn separate_migration_is_repeatable_and_keeps_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("luna.db");
+        for key in ["a", "b"] {
+            let (vault, mut data) = Vault::open(&db, key.to_owned()).unwrap();
+            let chat = data.active.clone();
+            data.msg(&chat, "user", "archive", "", "");
+            data.tasks.push(Task {
+                title: "title".into(),
+                project: key.into(),
+                name: key.into(),
+                root: "C:/work".into(),
+                session: "original".into(),
+                status: "running".into(),
+                ..Default::default()
+            });
+            vault.save(&data).unwrap();
+        }
+        let original = std::fs::read(&db).unwrap();
+        let (vault, mut data, keys) = Vault::local(dir.path(), None).unwrap();
+        assert_eq!(keys.len(), 2);
+        assert!(data.tasks[0].legacy && data.tasks[0].session.is_empty());
+        assert_eq!(data.tasks[0].status, "unknown");
+        assert!(data.tasks[0].checkpoint.contains("title"));
+        assert_eq!(data.chats[0].through, 1);
+        assert_eq!(data.chats[0].messages[0].text, "archive");
+        assert!(crate::router::candidates(&data, &data.chats[0], "", "").is_empty());
+        assert_eq!(data.projects.len(), 1);
+        let other = keys.iter().find(|k| **k != vault.key).unwrap();
+        data.assistant = "local".into();
+        vault.save(&data).unwrap();
+        let (_, next, _) = Vault::local(dir.path(), Some(other)).unwrap();
+        assert_ne!(data.projects[0].id, next.projects[0].id);
+        assert_eq!(
+            Vault::local(dir.path(), Some(&vault.key))
+                .unwrap()
+                .1
+                .assistant,
+            "local"
+        );
+        assert_eq!(std::fs::read(db).unwrap(), original);
+    }
     #[test]
     fn private_data() {
         let path = std::env::temp_dir().join(id());

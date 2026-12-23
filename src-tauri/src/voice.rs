@@ -121,7 +121,7 @@ pub fn status(t: &Task) -> String {
         "unknown" => "上次连接中断了。需要先核对记录，避免重复执行。".into(),
         "idle" => "已找到之前的对话，还没有开始新一轮。".into(),
         "running" => match t.stage.as_str() {
-            "正在连接 Codex" | "已开始执行" | "等待继续" | "等待执行" => {
+            "正在连接 DSH" | "已开始执行" | "等待继续" | "等待执行" => {
                 format!("我在处理「{title}」。")
             }
             "正在回复" => "正在整理结果。".into(),
@@ -146,9 +146,7 @@ pub fn status(t: &Task) -> String {
 // Include the exact technical explanation in task details. Keep routine errors short in chat.
 pub fn issue(raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();
-    if raw.contains("子代理") || raw.contains("调度会话") {
-        "这次未能接通指定的子代理，请在任务详情中核对。".into()
-    } else if lower.contains("already has an active writer") {
+    if lower.contains("already has an active writer") {
         "这个会话正由另一端使用。等那边结束，我再继续。".into()
     } else if lower.contains("already has an active request") {
         "电脑操作工具正忙。请稍后再试。".into()
@@ -157,8 +155,8 @@ pub fn issue(raw: &str) -> String {
     } else if lower.contains("timeout") || lower.contains("响应超时") || lower.contains("连接中断")
     {
         "连接中断了，执行结果还不确定。请先核对记录，避免重复操作。".into()
-    } else if lower.contains("请先在 codex") || lower.contains("not authenticated") {
-        "需要先登录 Codex，登录后就能继续。".into()
+    } else if lower.contains("codimixa_api_key") || lower.contains("not authenticated") {
+        "请检查 CODIMIXA_API_KEY，再重新连接。".into()
     } else if lower.contains("账号不支持") {
         "当前账号无法使用这项任务所需的模型，任务尚未开始。".into()
     } else {
@@ -189,7 +187,7 @@ mod tests {
     }
     #[test]
     fn brief_errors() {
-        assert!(!issue("thread/resume: thread xyz already has an active writer").contains("xyz"));
+        assert!(!issue("session/resume: session xyz already has an active writer").contains("xyz"));
     }
     #[test]
     fn offer_is_local_and_never_acts_as_approval() {

@@ -8,8 +8,11 @@ export type Chat = {
 };
 export type Task = {
   id: string;
-  thread: string;
-  turn: string;
+  session: string;
+  run_id: string;
+  legacy: boolean;
+  computer: boolean;
+  checkpoint: string;
   title: string;
   name: string;
   model: string;
@@ -24,7 +27,6 @@ export type Task = {
   partial: string;
   usage: number;
   window: number;
-  actual: string;
   approval: [string, string] | null;
   write: boolean;
   read_only: boolean;
@@ -42,9 +44,12 @@ export type Snapshot = {
   phase: string;
   preview: string;
   ready: boolean;
+  profiles: string[];
+  profile: string | null;
   connecting: boolean;
   error: string;
   models: string[];
+  searchKey: boolean;
 };
 export const api = <T = unknown>(op: string, args: Record<string, unknown> = {}) =>
   invoke<T>('api', { op, args });

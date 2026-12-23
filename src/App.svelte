@@ -60,6 +60,9 @@
     connecting: true,
     error: '',
     models: [],
+    searchKey: false,
+    profiles: [],
+    profile: null,
     projects: [],
     data: { active: '', chats: [], tasks: [], aliases: {}, memories: [] },
   });
@@ -73,6 +76,7 @@
     text = $state(''),
     filter = $state(''),
     name = $state(''),
+    folderPath = $state(''),
     alert = $state(''),
     confirm = $state(''),
     copyID = $state(''),
@@ -81,7 +85,7 @@
     hover = $state(false),
     moving = false,
     sending = $state(false),
-    allowFullAccess = $state(false),
+    allowWrite = $state(false),
     animating = $state(false);
   let input: HTMLTextAreaElement = $state()!,
     feed: HTMLElement = $state()!,
@@ -104,7 +108,7 @@
     settings: '偏好设置',
     projects: '选择项目',
     create: '新建项目',
-    threads: 'Codex 会话',
+    sessions: 'DSH 会话',
     overview: '更多',
   };
 
@@ -127,7 +131,7 @@
     const key = task && `${task.id}-${task.ts}-${task.read_only}`;
     if (task && key && previous !== key) {
       previous = key;
-      allowFullAccess = !task.read_only && !task.lookup;
+      allowWrite = !task.read_only && !task.lookup;
     }
   });
   function toast(message: unknown) {
@@ -159,6 +163,11 @@
           (!feed ||
             feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90 ||
             ch?.messages.at(-1)?.role === 'user'));
+      if (snap.profile && next.profile !== snap.profile) {
+        text = chatDraft = project = root = jobID = confirm = '';
+        for (const id of Object.keys(drafts)) delete drafts[id];
+        recent = [];
+      }
       snap = next;
       if (project && !snap.projects.some((p) => p.id === project)) {
         project = '';
@@ -210,6 +219,7 @@
     } else {
       drafts[jobID] = text;
     }
+    confirm = '';
     jobID = id;
     text = drafts[id] || '';
     previous = '';
@@ -224,17 +234,13 @@
     await page(origin);
     if (input) resize();
   }
-  async function importThread(id: string) {
-    try {
-      const taskID = await api<string>('import', { id, project, root });
-      await refresh();
-      await viewTask(taskID);
-    } catch (e) {
-      toast(e);
-    }
-  }
   async function send() {
     if (sending || !text.trim() || (!job && snap.phase) || !snap.ready) return;
+    if (job && task?.legacy && confirm !== task.id) {
+      confirm = task.id;
+      toast('将把上次摘要和补充要求交给新的 DSH 会话。再次发送以确认。');
+      return;
+    }
     sending = true;
     const content = text;
     if (
@@ -243,7 +249,8 @@
         text: content,
         project,
         root,
-        write: allowFullAccess,
+        write: allowWrite,
+        confirmed: !!task?.legacy && confirm === jobID,
       })
     ) {
       if (text === content) text = '';
@@ -350,14 +357,14 @@
       still ? 0 : 145,
     );
   }
-  async function threads(p: Project, r: string) {
+  async function sessions(p: Project, r: string) {
     project = p.id;
     root = r;
     recent = [];
     progress = true;
-    await page('threads');
+    await page('sessions');
     try {
-      recent = await api('threads', { project, root });
+      recent = await api('sessions', { project, root });
     } catch (e) {
       toast(e);
     } finally {
@@ -452,10 +459,7 @@
       >{/if}
   </button>
 {:else}
-  <main
-    class={{ job, still, shown: visible, conversation }}
-    style:--opacity={alpha / 100}
-  >
+  <main class={{ job, still, shown: visible, conversation }} style:--opacity={alpha / 100}>
     {#if job}
       <header>
         <button class="icon" aria-label="返回" title="返回" onclick={exitTask}
@@ -486,6 +490,21 @@
             >
           </div>
           <h2>{task.title}</h2>
+          {#if task.legacy}
+            <p class="small">旧任务仅保留本地记录。继续时会将摘要交给新的 DSH 会话。</p>
+            {#if task.checkpoint}<details>
+                <summary>查看将发送的摘要</summary>
+                <p class="small">{task.checkpoint}</p>
+              </details>{/if}
+          {:else}
+            <p class="small">{task.model} · {task.effort}{task.computer ? ' · 电脑操作' : ''}</p>
+          {/if}
+          {#if task.status === 'unknown'}
+            <p class="small">上次连接意外中断。请先核对产物，确认后可在新会话补充要求。</p>
+            <button class="sub" onclick={() => run('acknowledge', { id: jobID })}
+              >我已核对，允许后续新开会话</button
+            >
+          {/if}
           <button class="path" title={task.root} onclick={() => run('folder', { id: jobID })}
             ><FolderOpen size={16} /><span>{task.root}</span><ArrowUpRight size={14} /></button
           >
@@ -504,7 +523,7 @@
                 /
                 {task.window.toLocaleString()}
               </p>{/if}
-            <p class="small">{task.thread}</p>
+            <p class="small">{task.session}</p>
           </details>
           {#if task.approval}
             <div class="approval">
@@ -525,9 +544,12 @@
               <Rich text={task.result || task.partial} />
             </article>{/if}
           <div class="row">
-            {#if !busy(task) && task.thread}<button
+            {#if !busy(task) && task.session}<button
                 class="sub"
-                onclick={() => run('verify', { id: jobID })}><RefreshCw size={14} />核对记录</button
+                onclick={async () => {
+                  if (await run('verify', { id: jobID }))
+                    toast('DSH 会话存在，请根据产物核实执行结果。');
+                }}><RefreshCw size={14} />核对记录</button
               >{/if}
             {#if task.result}<button class="sub" onclick={() => copy(task?.result || '', 'task')}
                 ><Copy size={14} />{copyID === 'task' ? '已复制' : '复制结果'}</button
@@ -549,11 +571,11 @@
               placeholder={busy(task) ? '补充要求…' : '继续这个任务…'}
             ></textarea>
             <div class="row">
-              {#if task.lookup || busy(task)}<span class="muted"
-                  >{task.read_only || task.lookup ? '只读' : '完全访问'} · {task.name}</span
+              {#if task.lookup || task.computer || busy(task)}<span class="muted"
+                  >{task.read_only || task.lookup ? '只读' : '工作区写入'} · {task.name}</span
                 >
               {:else}<label class="muted"
-                  ><input type="checkbox" bind:checked={allowFullAccess} /> 允许完全访问</label
+                  ><input type="checkbox" bind:checked={allowWrite} /> 允许工作区写入</label
                 >{/if}
               <button
                 class="send"
@@ -633,7 +655,7 @@
           aria-label="返回"
           onclick={() =>
             page(
-              ['threads', 'create'].includes(screen)
+              ['sessions', 'create'].includes(screen)
                 ? 'projects'
                 : ['settings', 'memory'].includes(screen)
                   ? 'overview'
@@ -690,7 +712,7 @@
               >
               <button
                 class="micro"
-                title="删除 Luna 对话，不删除 Codex 任务"
+                title="删除 Luna 对话，不删除 DSH 任务"
                 aria-label="删除对话"
                 onclick={() => {
                   if (confirm === c.id) {
@@ -731,7 +753,9 @@
             >
             <button class="sub" onclick={() => page('create')}><Plus size={16} />新建项目</button>
           </div>
-          <p class="small">没有指定项目时，任务会交给 assistant 在后台运行。</p>
+          <p class="small">
+            未指定项目时，任务在 assistant 目录执行。这里仅列出由 Luna 管理的项目。
+          </p>
           {#each snap.projects.filter( (p) => (p.name + ' ' + p.roots.join(' ') + ' ' + (snap.data.aliases[p.id] || ''))
                 .toLowerCase()
                 .includes(filter.toLowerCase()) ) as p}
@@ -748,20 +772,20 @@
                 >
                 <button
                   class="micro"
-                  title="查看最近的 Codex 会话"
+                  title="查看最近的 DSH 会话"
                   aria-label="查看历史会话"
-                  onclick={() => threads(p, r)}><History size={16} /></button
+                  onclick={() => sessions(p, r)}><History size={16} /></button
                 >
               </div>
             {/each}
           {/each}
-        {:else if screen === 'threads'}
+        {:else if screen === 'sessions'}
           <h3>{selected?.name}</h3>
           <p class="small">{root}</p>
           {#if progress}<p class="live">正在加载历史记录…</p>
-          {:else}{#each recent as thread}
-              <button class="item" onclick={() => importThread(thread.id)}
-                ><span>{thread.title || '未命名会话'}<small>{date(thread.ts * 1000)}</small></span
+          {:else}{#each recent as session}
+              <button class="item" onclick={() => viewTask(session.id)}
+                ><span>{session.title || '未命名会话'}<small>{date(session.ts)}</small></span
                 ><ArrowUpRight size={15} /></button
               >
             {:else}<p class="muted">没有匹配到近期会话。</p>{/each}{/if}
@@ -775,9 +799,21 @@
               if (e.key === 'Enter' && !e.isComposing) create();
             }}
           />
-          <p class="small">将在「文档 / Codex / Projects」新建独立目录并注册到 Codex。</p>
+          <p class="small">将在「文档 / Luna / Projects」新建目录并加入本地项目列表。</p>
           <button class="chip accent" disabled={!name.trim() || !!snap.phase} onclick={create}
             ><Plus size={15} />创建项目</button
+          >
+          <h3>添加已有目录</h3>
+          <input class="field" placeholder="输入本机项目的绝对路径" bind:value={folderPath} />
+          <button
+            class="sub"
+            disabled={!folderPath.trim()}
+            onclick={async () => {
+              if (await run('add_folder', { text: folderPath.trim() })) {
+                folderPath = '';
+                await page('projects');
+              }
+            }}><FolderOpen size={15} />添加到项目列表</button
           >
         {:else if screen === 'memory'}
           <p class="small">说“记住……”即可添加。锁定项目时只在该项目生效。</p>
@@ -800,6 +836,31 @@
             </div>
           {:else}<div class="empty"><Brain size={30} />还没有保存的记忆</div>{/each}
         {:else if screen === 'settings'}
+          <h3>DeepSeek Harness CLI</h3>
+          <p class="small">
+            {snap.connecting ? '正在连接…' : snap.models.length ? 'ACP 已就绪' : '未连接'} · Codimixa
+          </p>
+          <p class="small">deepseek-v4.1-flash · 路由 low · 工作 xhigh</p>
+          <p class="small">
+            {snap.searchKey
+              ? '已配置网页搜索凭据'
+              : '可直接读取公开网址。通用搜索需配置 DEEPSEEK_API_KEY。'}
+          </p>
+          <p class="small">电脑操作仅在指定任务中连接 DSH Computer Use，按提示授权。</p>
+          {#if snap.error}<p class="small">{snap.error}</p>{/if}
+          {#if snap.profiles.length > 1}
+            <h3>本地档案</h3>
+            {#each snap.profiles as id, i}
+              <button
+                class={['sub', { active: id === snap.profile }]}
+                disabled={id === snap.profile ||
+                  snap.connecting ||
+                  !!snap.phase ||
+                  currentJobs.length > 0}
+                onclick={() => run('profile', { id })}>档案 {i + 1} · {id.slice(-6)}</button
+              >
+            {/each}
+          {/if}
           <h3>语音对话</h3>
           <label class="setting">
             <span class="row"><Mic size={16} />本地唤醒「露娜」</span>
@@ -834,7 +895,8 @@
           </div>
           <p class="small">
             可直接说“露娜，今天几号”。播完后 10 秒内可继续问，说“结束对话”或按 Ctrl + Shift + M
-            收起。音频只在本机处理，识别出的指令会发给 Codex。预览使用本地示例，不发送消息。
+            收起。音频只在本机处理，识别出的指令会通过 DSH 发给
+            Codimixa。预览使用本地示例，不发送消息。
           </p>
           <h3>外观</h3>
           <label class="setting"

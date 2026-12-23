@@ -14,7 +14,7 @@
     "tauri": "tauri",
     "build:desktop": "tauri build --no-bundle",
     "release": "npm run build:desktop && npm run install:desktop",
-    "install:desktop": "pwsh.exe -NoProfile -NonInteractive -File scripts/update.ps1"
+    "install:desktop": "powershell.exe -NoProfile -NonInteractive -File scripts/update.ps1"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.8.0",

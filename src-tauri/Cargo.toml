@@ -19,7 +19,7 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 uuid = {version = "1",features= ["v4"] }
 windows-sys = {version="0.61",features= ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Security"] }
 anyhow = "1"
-sha2 = "0.10"
+tempfile = "3"
 tauri-plugin-opener = "2"
 cpal = "0.17"
 sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }

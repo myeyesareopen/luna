@@ -1,5 +1,7 @@
 # Install only a completed local release. Never terminate unrelated Luna processes.
 $ErrorActionPreference = 'Stop'
+# npm may inherit a different PowerShell edition's module search path.
+Import-Module -Name "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1"
 $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
 $built = Join-Path $root 'src-tauri\target\release\luna.exe'
 $target = Join-Path $root 'Luna.exe'
