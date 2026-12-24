@@ -276,7 +276,11 @@ async fn execute(a: &App, k: &str, rx: &mut Rx<Control>) -> Result<Reply> {
             });
             if count < 2 && !conflict {
                 let t = t.clone();
-                let records = t.lookup.as_ref().map(|_| e.data.clone());
+                let records = t
+                    .lookup
+                    .as_ref()
+                    .filter(|q| !q.codex)
+                    .map(|q| q.read(&e.data));
                 let p = e
                     .data
                     .projects
@@ -332,17 +336,26 @@ async fn execute(a: &App, k: &str, rx: &mut Rx<Control>) -> Result<Reply> {
     if role == Role::Computer {
         prompt.push_str("仅使用 Codex 的 cua_repl MCP 执行用户指定的电脑操作，未授权时等待用户确认，不重试已提交的有副作用操作。\n");
     }
-    if let (Some(q), Some(snapshot)) = (t.lookup.clone(), records) {
-        let mut data = q.read(&snapshot);
-        if q.codex {
-            data["Codex"] = match client.recent().await {
-                Ok(items) => q.threads(&items),
-                Err(_) => json!({"error":"Codex 会话列表读取失败，不能据此判断没有项目。"}),
+    if let Some(q) = &t.lookup {
+        let data = if q.codex {
+            let question = t.prompts.last().context("缺少查询内容")?;
+            let mut stamp = Instant::now();
+            let read = q.codex_report(&mut client, question, |stage| {
+                progress(a, k, Event::Stage(stage), &mut stamp);
+            });
+            let report = tokio::select! {
+                _ = rx.recv() => bail!("已停止"),
+                r = tokio::time::timeout(Duration::from_secs(120),read) =>
+                    r.context("读取 Codex 记录超时，尚无法核实进度")?,
             };
-        }
+            progress(a, k, Event::Stage("正在汇总执行证据".into()), &mut stamp);
+            json!({"Codex":report})
+        } else {
+            records.context("缺少本机任务记录")?
+        };
         prompt.push_str(&format!("{}\n{}\n", activity::GUIDE, data));
     }
-    if !resume && !t.checkpoint.is_empty() {
+    if !resume && t.lookup.is_none() && !t.checkpoint.is_empty() {
         prompt.push_str(&format!(
             "前一会话摘要（仅供参考，禁止自动重做）\n{}\n",
             t.checkpoint

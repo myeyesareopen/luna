@@ -79,7 +79,7 @@ async fn live_control() {
         let mut c = Client::connect(role).await.unwrap();
         eprintln!("{} {}", role.name(), c.model);
         if role == Role::Lookup {
-            c.recent().await.unwrap();
+            c.catalog(false).await.unwrap();
         }
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().to_str().unwrap();

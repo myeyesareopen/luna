@@ -232,12 +232,53 @@ impl Client {
         Ok(c)
     }
 
-    pub async fn recent(&mut self) -> Result<Vec<V>> {
-        let r=self.wire.call("thread/list",json!({"currentAccountOnly":true,"archived":false,"limit":100,"sortKey":"updated_at","sourceKinds":[]})).await?;
-        Ok(r["data"]
-            .as_array()
-            .context("读取 Codex 会话列表失败")?
-            .clone())
+    pub async fn catalog(&mut self, targeted: bool) -> Result<Vec<V>> {
+        ensure!(self.role == Role::Lookup, "仅限只读核查");
+        let mut rows = vec![];
+        let mut cursor = V::Null;
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            let mut r = self
+                .wire
+                .call(
+                    "thread/list",
+                    json!({
+                        "currentAccountOnly":true, "archived":false, "useStateDbOnly":true,
+                        "limit":100, "cursor":cursor, "sortKey":"updated_at","sourceKinds":[]
+                    }),
+                )
+                .await?;
+            rows.append(
+                r["data"]
+                    .as_array_mut()
+                    .context("读取 Codex 会话列表失败")?,
+            );
+            cursor = r["nextCursor"].take();
+            if !targeted || cursor.is_null() {
+                return Ok(rows);
+            }
+            ensure!(
+                cursor.is_string() && seen.insert(cursor.clone()),
+                "会话列表分页异常"
+            );
+        }
+    }
+
+    // Read persisted items only. Never resume or attach to the target thread.
+    pub async fn turns(&mut self, thread: &str, cursor: Option<&str>) -> Result<V> {
+        ensure!(
+            self.role == Role::Lookup && !thread.is_empty(),
+            "缺少核查目标"
+        );
+        self.wire
+            .call(
+                "thread/turns/list",
+                json!({
+                    "threadId":thread, "cursor":cursor, "limit":8, "sortDirection":"desc",
+                    "itemsView":"full", "deferImages":true
+                }),
+            )
+            .await
     }
     pub async fn inspect(&mut self, root: &str, session: &str) -> Result<V> {
         let r = self

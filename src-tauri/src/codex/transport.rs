@@ -17,12 +17,12 @@ pub(super) struct Transport {
     seq: u64,
 }
 
-pub(super) fn response(frame: V) -> Result<V> {
+pub(super) fn response(mut frame: V) -> Result<V> {
     if let Some(err) = frame.get("error") {
         bail!("Codex 调用失败，{}", clip(s(&err["message"]), 450));
     }
     ensure!(frame.get("result").is_some(), "Codex 返回的响应缺少结果");
-    Ok(frame["result"].clone())
+    Ok(frame["result"].take())
 }
 
 impl Transport {
