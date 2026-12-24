@@ -1,6 +1,54 @@
 type Alignment = 'left' | 'center' | 'right';
+export type Chart = {
+  type: 'line' | 'bar' | 'pie';
+  title: string;
+  unit: string;
+  labels: string[];
+  values: number[];
+};
+
+// Keep saved and streamed replies declarative. Only pass known, bounded data to SVG.
+function chartData(source: string): Chart | undefined {
+  if (source.length > 16384) return;
+  try {
+    const { type, title, labels, values, unit = '' } = JSON.parse(source);
+    if (type !== 'line' && type !== 'bar' && type !== 'pie') return;
+    if (
+      typeof title !== 'string' ||
+      !title.trim() ||
+      title.length > 100 ||
+      typeof unit !== 'string' ||
+      unit.length > 20
+    )
+      return;
+    if (
+      !Array.isArray(labels) ||
+      !Array.isArray(values) ||
+      values.length !== labels.length ||
+      values.length < (type === 'line' ? 2 : 1) ||
+      values.length > (type === 'line' ? 90 : type === 'bar' ? 30 : 10)
+    )
+      return;
+    if (
+      !labels.every((v) => typeof v === 'string' && v.trim() && v.length <= 80) ||
+      !values.every(
+        (n) => Number.isFinite(n) && Math.abs(n) <= 1e100 && (n === 0 || Math.abs(n) >= 1e-100),
+      )
+    )
+      return;
+    const names = labels.map((v) => v.trim());
+    if (new Set(names).size !== names.length) return;
+    if (type === 'pie' && (values.some((n) => n < 0) || !values.some((n) => n > 0))) return;
+    return { type, title: title.trim(), unit: unit.trim(), labels: names, values };
+  } catch {
+    return;
+  }
+}
+
 type Block =
   | { kind: 'text' | 'code'; text: string }
+  | { kind: 'chart'; chart: Chart }
+  | { kind: 'pending' }
   | { kind: 'table'; headers: string[]; align: Alignment[]; rows: string[][] };
 
 // Only unescaped pipes outside inline code separate cells. Outer pipes are optional.
@@ -48,12 +96,22 @@ function parseLines(lines: string[], blocks: Block[]) {
   if (start < lines.length) blocks.push({ kind: 'text', text: lines.slice(start).join('\n') });
 }
 
-export function richBlocks(text: string): Block[] {
+export function richBlocks(text: string, streaming = false): Block[] {
   const blocks: Block[] = [];
   const chunks = text.replace(/\r\n?/g, '\n').split('```');
   chunks.forEach((chunk, index) => {
-    if (index % 2) blocks.push({ kind: 'code', text: chunk.replace(/^[\w-]*\n/, '') });
-    else if (chunk) parseLines(chunk.split('\n'), blocks);
+    if (index % 2) {
+      if (/^luna-chart[ \t]*\n/i.test(chunk)) {
+        const chart = chartData(chunk.slice(chunk.indexOf('\n') + 1));
+        if (chart) blocks.push({ kind: 'chart', chart });
+        else if (streaming && index === chunks.length - 1) blocks.push({ kind: 'pending' });
+        else blocks.push({ kind: 'text', text: '图表数据不完整或格式有误，无法绘制。' });
+      } else blocks.push({ kind: 'code', text: chunk.replace(/^[\w-]*\n/, '') });
+    } else if (chunk) {
+      if (/^luna-chart[ \t]*\n/i.test(chunks[index - 1] ?? '')) chunk = chunk.replace(/^\n\n?/, '');
+      if (/^luna-chart[ \t]*\n/i.test(chunks[index + 1] ?? '')) chunk = chunk.replace(/\n\n?$/, '');
+      if (chunk) parseLines(chunk.split('\n'), blocks);
+    }
   });
   return blocks;
 }

@@ -44,6 +44,7 @@ pub enum Role {
     ReadOnly,
     Lookup,
     Search,
+    Chart,
     Computer,
 }
 impl Role {
@@ -65,11 +66,15 @@ impl Role {
             Self::ReadOnly => "read-only",
             Self::Lookup => "lookup",
             Self::Search => "search",
+            Self::Chart => "chart",
             Self::Computer => "computer",
         }
     }
     fn ephemeral(self) -> bool {
-        matches!(self, Self::Router | Self::Lookup | Self::Search)
+        matches!(
+            self,
+            Self::Router | Self::Lookup | Self::Search | Self::Chart
+        )
     }
     fn interactive(self) -> bool {
         matches!(self, Self::Workspace | Self::Computer)
@@ -129,7 +134,7 @@ fn thread_params(role: Role, root: &str, model: &str, config: &V) -> V {
     if role.ephemeral() {
         p["ephemeral"] = json!(true);
     }
-    if matches!(role, Role::Router | Role::Lookup) {
+    if matches!(role, Role::Router | Role::Lookup | Role::Chart) {
         p["baseInstructions"] = json!(
             "You are Luna. Use only the supplied text. You cannot call tools or perform actions."
         );
@@ -142,6 +147,12 @@ fn thread_params(role: Role, root: &str, model: &str, config: &V) -> V {
         p["environments"] = json!([]);
     } else if role == Role::Computer {
         p["developerInstructions"]=json!("Use only the cua_repl computer tools to perform the requested desktop action, with user approval. Do not run shell commands. Report failure if unavailable. Answer in Chinese.");
+    }
+    // Embed the skill so it also works in ephemeral, no-filesystem threads
+    // without modifying the user's global Codex installation or skill catalog.
+    if !matches!(role, Role::Router | Role::Computer) {
+        const CHARTS: &str = include_str!("../../../skills/luna-charts/SKILL.md");
+        p["developerInstructions"] = json!(format!("{}\n{CHARTS}", s(&p["developerInstructions"])));
     }
     p
 }

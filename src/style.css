@@ -863,6 +863,10 @@ main.conversation:before {
 .message .bubble:has(.table-scroll) {
   max-width: 100%;
 }
+.message .bubble:has(.chart-card) {
+  width: 100%;
+  max-width: 100%;
+}
 .user .bubble {
   background: rgba(192, 244, 237, var(--opacity));
   color: #0a2b31;

@@ -542,7 +542,7 @@
               <CircleDashed class="spin" size={17} />{task.stage}
             </p>{/if}
           {#if task.result || task.partial}<article class="result">
-              <Rich text={task.result || task.partial} />
+              <Rich text={task.result || task.partial} streaming={!task.result && busy(task)} />
             </article>{/if}
           <div class="row">
             {#if !busy(task) && task.session}<button
@@ -603,7 +603,7 @@
             </div>
           {/each}
           {#if snap.preview}
-            <div class="message"><div class="bubble"><Rich text={snap.preview} /></div></div>
+            <div class="message"><div class="bubble"><Rich text={snap.preview} streaming /></div></div>
           {/if}
           {#if approval}
             <div class="message">

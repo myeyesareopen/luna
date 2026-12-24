@@ -29,6 +29,11 @@ const OFFER: &str = "需要更具体的信息吗？";
 
 pub fn report(text: &str) -> (String, &str) {
     let text = text.trim();
+    // Keep an inline chart and its source together even if the answer used
+    // the optional detail separator ahead of the chart.
+    if text.contains("```luna-chart") {
+        return (text.replace("\r\n", "\n").replace("\n【详情】\n", "\n"), "");
+    }
     let Some((head, tail)) = text.split_once("\n【详情】") else {
         return (text.into(), "");
     };
@@ -167,6 +172,14 @@ pub fn issue(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chart_and_sources_survive_the_brief_reply() {
+        let text = "简述\r\n【详情】\r\n```luna-chart\r\n{}\r\n```\r\n[数据](https://example.com)";
+        let (shown, details) = report(text);
+        assert!(shown.contains("```luna-chart") && shown.contains("https://example.com"));
+        assert!(!shown.contains("【详情】") && details.is_empty());
+    }
+
     #[test]
     fn no_premature_success() {
         assert_eq!(acknowledgement("已经完成。"), "我来处理。");

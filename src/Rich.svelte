@@ -1,12 +1,14 @@
 <script lang="ts">
   import { api } from './api';
   import { richBlocks } from './richText';
+  import ChartView from './ChartView.svelte';
   interface Props {
     text?: string;
+    streaming?: boolean;
   }
 
-  let { text = '' }: Props = $props();
-  const blocks = $derived(richBlocks(text));
+  let { text = '', streaming = false }: Props = $props();
+  const blocks = $derived(richBlocks(text, streaming));
   const parts = (line: string) =>
     line
       .split(
@@ -58,6 +60,12 @@
           </tbody>
         </table>
       </div>
+    {:else if block.kind === 'chart'}
+      {#key block.chart}
+        <ChartView chart={block.chart} />
+      {/key}
+    {:else if block.kind === 'pending'}
+      <div class="live">正在绘制图表…</div>
     {:else if block.kind === 'code'}
       <pre>{block.text}</pre>
     {:else}

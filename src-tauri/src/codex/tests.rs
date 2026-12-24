@@ -2,6 +2,17 @@ use super::*;
 use tokio::{sync::mpsc, time::timeout};
 
 #[test]
+fn supplied_data_uses_an_isolated_chart_session() {
+    let p = thread_params(Role::Chart, "F:/demo", "gpt-test", &json!({}));
+    assert_eq!(p["ephemeral"], true);
+    assert_eq!(p["isolatedDynamicTools"], true);
+    assert_eq!(p["config"]["features.shell_tool"], false);
+    assert_eq!(p["config"]["web_search"], "disabled");
+    assert_eq!(p["approvalPolicy"], "never");
+    assert_eq!(p["sandbox"], "read-only");
+}
+
+#[test]
 fn approval_is_scoped_to_action_and_role() {
     let frame = json!({"id":8,"method":"item/commandExecution/requestApproval","params":{"command":"write example.txt"}});
     for role in [
@@ -11,6 +22,7 @@ fn approval_is_scoped_to_action_and_role() {
         Role::Lookup,
         Role::Computer,
         Role::Search,
+        Role::Chart,
     ] {
         let a = events::Approval::from_frame(&frame, role, &Default::default()).unwrap();
         assert_eq!(a.allowed(), role == Role::Workspace);
@@ -73,6 +85,7 @@ async fn live_control() {
         Role::Lookup,
         Role::ReadOnly,
         Role::Search,
+        Role::Chart,
         Role::Computer,
         Role::Workspace,
     ] {
