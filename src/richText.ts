@@ -80,6 +80,7 @@ function chartData(source: string): Chart | undefined {
 
 type Block =
   | { kind: 'text' | 'code'; text: string }
+  | { kind: 'heading'; level: number; text: string }
   | { kind: 'chart'; chart: Chart }
   | { kind: 'pending' }
   | { kind: 'table'; headers: string[]; align: Alignment[]; rows: string[][] };
@@ -98,53 +99,86 @@ function cells(line: string): string[] | undefined {
   if (result.length) return result.map((cell) => cell.trim());
 }
 
-function parseLines(lines: string[], blocks: Block[]) {
-  let start = 0;
+// ATX headings also accept the full-width space common in Chinese text.
+const headingStart = /^ {0,3}(#{1,6})(?=[ \t\u3000]|$)/;
+const fenceEnd = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+
+function openingFence(line: string) {
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!match || (match[1].startsWith('`') && match[2].includes('`'))) return;
+  return { marker: match[1], info: match[2] };
+}
+
+function fencedBlock(info: string, text: string, pending: boolean): Block {
+  if (info.trim().toLowerCase() !== 'luna-chart') return { kind: 'code', text };
+  const chart = chartData(text);
+  if (chart) return { kind: 'chart', chart };
+  if (pending) return { kind: 'pending' };
+  return { kind: 'text', text: '图表数据不完整或格式有误，无法绘制。' };
+}
+
+export function richBlocks(text: string, streaming = false): Block[] {
+  const lines = text.split(/\r\n?|\n/);
+  const blocks: Block[] = [];
+  const prose: string[] = [];
+  function flush() {
+    // Block margins own the gap. Keep line breaks within the surrounding prose.
+    while (prose.length && !prose.at(-1)?.trim()) prose.pop();
+    if (prose.length) blocks.push({ kind: 'text', text: prose.join('\n') });
+    prose.length = 0;
+  }
+
   let i = 0;
-  while (i + 1 < lines.length) {
-    const rule = cells(lines[i + 1]);
-    const headers = rule?.every((cell) => /^:?-+:?$/.test(cell)) && cells(lines[i]);
-    if (!rule || !headers || headers.length !== rule.length) {
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = openingFence(line);
+    if (fence) {
+      flush();
+      // Shorter fences in a Markdown example belong to the example itself.
+      const start = ++i;
+      while (i < lines.length && !fenceEnd.exec(lines[i])?.[1].startsWith(fence.marker)) i++;
+      const closed = i < lines.length;
+      const body = lines.slice(start, i).join('\n') + (closed && start < i ? '\n' : '');
+      blocks.push(fencedBlock(fence.info, body, streaming && !closed));
       i++;
       continue;
     }
 
-    const before = lines.slice(start, i).join('\n').replace(/\n$/, '');
-    if (before) blocks.push({ kind: 'text', text: before });
+    const heading = headingStart.exec(line);
+    if (heading) {
+      flush();
+      const title = line
+        .slice(heading[0].length)
+        .trimEnd()
+        .replace(/[ \t\u3000]#+$/, '')
+        .trim();
+      if (title) blocks.push({ kind: 'heading', level: heading[1].length, text: title });
+      i++;
+      continue;
+    }
+
+    const rule = i + 1 < lines.length ? cells(lines[i + 1]) : undefined;
+    const headers = rule?.every((cell) => /^:?-+:?$/.test(cell)) && cells(line);
+    if (!rule || !headers || headers.length !== rule.length) {
+      if (prose.length || line.trim()) prose.push(line);
+      i++;
+      continue;
+    }
+
+    flush();
     const align = rule.map<Alignment>((cell) =>
       cell.endsWith(':') ? (cell.startsWith(':') ? 'center' : 'right') : 'left',
     );
     const rows: string[][] = [];
     i += 2;
-    while (i < lines.length) {
+    while (i < lines.length && !headingStart.test(lines[i]) && !openingFence(lines[i])) {
       const row = cells(lines[i]);
       if (!row || row.length > headers.length) break;
       rows.push(headers.map((_, column) => row[column] ?? ''));
       i++;
     }
     blocks.push({ kind: 'table', headers, align, rows });
-    if (lines[i] === '') i++;
-    start = i;
   }
-  if (start < lines.length) blocks.push({ kind: 'text', text: lines.slice(start).join('\n') });
-}
-
-export function richBlocks(text: string, streaming = false): Block[] {
-  const blocks: Block[] = [];
-  const chunks = text.replace(/\r\n?/g, '\n').split('```');
-  chunks.forEach((chunk, index) => {
-    if (index % 2) {
-      if (/^luna-chart[ \t]*\n/i.test(chunk)) {
-        const chart = chartData(chunk.slice(chunk.indexOf('\n') + 1));
-        if (chart) blocks.push({ kind: 'chart', chart });
-        else if (streaming && index === chunks.length - 1) blocks.push({ kind: 'pending' });
-        else blocks.push({ kind: 'text', text: '图表数据不完整或格式有误，无法绘制。' });
-      } else blocks.push({ kind: 'code', text: chunk.replace(/^[\w-]*\n/, '') });
-    } else if (chunk) {
-      if (/^luna-chart[ \t]*\n/i.test(chunks[index - 1] ?? '')) chunk = chunk.replace(/^\n\n?/, '');
-      if (/^luna-chart[ \t]*\n/i.test(chunks[index + 1] ?? '')) chunk = chunk.replace(/\n\n?$/, '');
-      if (chunk) parseLines(chunk.split('\n'), blocks);
-    }
-  });
+  flush();
   return blocks;
 }

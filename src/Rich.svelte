@@ -39,7 +39,11 @@
 
 <div class="rich">
   {#each blocks as block}
-    {#if block.kind === 'table'}
+    {#if block.kind === 'heading'}
+      <svelte:element this={'h' + block.level} class="md-heading">
+        {@render inline(block.text)}
+      </svelte:element>
+    {:else if block.kind === 'table'}
       <div class="table-scroll" role="region" aria-label="表格">
         <table>
           <thead>
@@ -69,7 +73,7 @@
     {:else if block.kind === 'code'}
       <pre>{block.text}</pre>
     {:else}
-      {@render inline(block.text)}
+      <p>{@render inline(block.text)}</p>
     {/if}
   {/each}
 </div>

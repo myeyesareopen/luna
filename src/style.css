@@ -416,6 +416,40 @@ pre {
   color: #e8eefb;
   font-size: 14.5px;
 }
+.rich > :where(.md-heading) {
+  margin: 0.9em 0 0.32em;
+  white-space: normal;
+  font-size: 1em;
+  font-weight: 700;
+  letter-spacing: normal;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.rich > h1 {
+  font-size: 1.32em;
+}
+.rich > h2 {
+  font-size: 1.2em;
+}
+.rich > h3 {
+  font-size: 1.08em;
+}
+.rich > h5,
+.rich > h6 {
+  font-size: 0.95em;
+}
+.rich > h6 {
+  font-weight: 600;
+}
+.rich > .md-heading + .md-heading {
+  margin-top: 0.45em;
+}
+.rich > .md-heading:first-child {
+  margin-top: 0;
+}
+.rich > .md-heading:last-child {
+  margin-bottom: 0;
+}
 .rich .link {
   display: inline;
   white-space: normal;
@@ -696,7 +730,7 @@ h3 {
 .taskBody > .row {
   justify-content: space-between;
 }
-.taskBody h2 {
+.taskBody > h2 {
   margin: 14px 0 9px;
   user-select: text;
 }
