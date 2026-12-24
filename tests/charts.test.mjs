@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { richBlocks } from '../src/richText.ts';
-import { axisNames, curve, scale, slices } from '../src/chartGeometry.ts';
+import { axisNames, comparison, changeLabel, curve, scale, slices } from '../src/chartGeometry.ts';
 
 const sample = {
   type: 'line',
@@ -16,8 +16,77 @@ const fence = (spec) => '```luna-chart\n' + JSON.stringify(spec) + '\n```';
 test('the example in the bundled skill renders without loading external code', () => {
   const text = readFileSync(new URL('../skills/luna-charts/SKILL.md', import.meta.url), 'utf8');
   const charts = richBlocks(text).filter((b) => b.kind === 'chart');
-  assert.equal(charts.length, 1);
+  assert.equal(charts.length, 2);
   assert.deepEqual(charts[0].chart.values, [12, 18, 16]);
+  assert.deepEqual(
+    charts[1].chart.series.map((row) => row.name),
+    ['东店', '西店'],
+  );
+});
+
+const multi = {
+  type: 'line',
+  title: '对比',
+  unit: 'USD',
+  labels: ['03/01', '03/02', '03/03'],
+  series: [
+    { name: 'BTC', values: [100, 125, 120] },
+    { name: 'ETH', values: [10, 8, 11] },
+  ],
+};
+
+test('one shared timeline works for lines, grouped bars and streamed messages', () => {
+  for (const type of ['line', 'bar']) {
+    const data = { ...multi, type };
+    assert.deepEqual(richBlocks(fence(data))[0].chart, data);
+    assert.equal(richBlocks(fence(data).slice(0, -12), true)[0].kind, 'pending');
+    assert.deepEqual(richBlocks(fence(data).slice(0, -3), true)[0].chart, data);
+  }
+});
+
+test('series must have unique names, one unit, one set of dates and complete numeric observations', () => {
+  const [a, b] = multi.series;
+  for (const other of [
+    { ...b, name: ' btc ' },
+    { ...b, name: '' },
+    { ...b, values: [10, 8] },
+    { ...b, values: [10, null, 11] },
+    { ...b, values: [10, '8', 11] },
+    { ...b, unit: 'CNY' },
+    { ...b, labels: multi.labels },
+    null,
+  ]) {
+    assert.equal(richBlocks(fence({ ...multi, series: [a, other] }))[0].kind, 'text');
+  }
+  for (const change of [
+    { type: 'pie' },
+    { values: a.values },
+    { series: [a] },
+    { series: Array.from({ length: 7 }, (_, i) => ({ ...a, name: String(i) })) },
+  ]) {
+    assert.equal(richBlocks(fence({ ...multi, ...change }))[0].kind, 'text');
+  }
+});
+
+test('compare moves relative to each first value while keeping the original price data', () => {
+  const view = comparison(multi.series, 'USD');
+  assert.equal(view.preferChange, true);
+  assert.deepEqual(view.changes, [
+    [0, 25, 20],
+    [0, -20, 10],
+  ]);
+  assert.equal(changeLabel(view.changes[1][1]), '-20.00%');
+  assert.equal(changeLabel(view.changes[0][2]), '+20.00%');
+  assert.deepEqual(multi.series[1].values, [10, 8, 11]);
+  assert.equal(comparison(multi.series, '%'), undefined);
+  for (const values of [
+    [0, 12],
+    [-2, 0],
+    [4, -1],
+  ]) {
+    assert.equal(comparison([{ values: [12, 15] }, { values }], '件'), undefined);
+  }
+  assert.equal(comparison([{ values: [10, 12] }, { values: [15, 13] }], '件').preferChange, false);
 });
 
 test('three chart kinds and links coexist with normal Markdown and code', () => {

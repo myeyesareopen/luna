@@ -1,17 +1,29 @@
 type Alignment = 'left' | 'center' | 'right';
+export type Series = { name: string; values: number[] };
 export type Chart = {
-  type: 'line' | 'bar' | 'pie';
   title: string;
   unit: string;
   labels: string[];
-  values: number[];
-};
+} & (
+  | { type: 'line' | 'bar' | 'pie'; values: number[]; series?: never }
+  | { type: 'line' | 'bar'; series: Series[]; values?: never }
+);
+
+function validValues(values: unknown, length: number): values is number[] {
+  return (
+    Array.isArray(values) &&
+    values.length === length &&
+    values.every(
+      (n) => Number.isFinite(n) && Math.abs(n) <= 1e100 && (n === 0 || Math.abs(n) >= 1e-100),
+    )
+  );
+}
 
 // Keep saved and streamed replies declarative. Only pass known, bounded data to SVG.
 function chartData(source: string): Chart | undefined {
   if (source.length > 16384) return;
   try {
-    const { type, title, labels, values, unit = '' } = JSON.parse(source);
+    const { type, title, labels, values, series, unit = '' } = JSON.parse(source);
     if (type !== 'line' && type !== 'bar' && type !== 'pie') return;
     if (
       typeof title !== 'string' ||
@@ -23,23 +35,44 @@ function chartData(source: string): Chart | undefined {
       return;
     if (
       !Array.isArray(labels) ||
-      !Array.isArray(values) ||
-      values.length !== labels.length ||
-      values.length < (type === 'line' ? 2 : 1) ||
-      values.length > (type === 'line' ? 90 : type === 'bar' ? 30 : 10)
-    )
-      return;
-    if (
-      !labels.every((v) => typeof v === 'string' && v.trim() && v.length <= 80) ||
-      !values.every(
-        (n) => Number.isFinite(n) && Math.abs(n) <= 1e100 && (n === 0 || Math.abs(n) >= 1e-100),
-      )
+      labels.length < (type === 'line' ? 2 : 1) ||
+      labels.length > (type === 'line' ? 90 : type === 'bar' ? 30 : 10) ||
+      !labels.every((v) => typeof v === 'string' && v.trim() && v.length <= 80)
     )
       return;
     const names = labels.map((v) => v.trim());
     if (new Set(names).size !== names.length) return;
+    const common = { title: title.trim(), unit: unit.trim(), labels: names };
+    if (series !== undefined) {
+      if (
+        type === 'pie' ||
+        values !== undefined ||
+        !Array.isArray(series) ||
+        series.length < 2 ||
+        series.length > 6
+      )
+        return;
+      const seen = new Set<string>();
+      const rows: Series[] = [];
+      for (const row of series) {
+        if (typeof row?.name !== 'string' || !validValues(row.values, names.length)) return;
+        const name = row.name.trim();
+        if (
+          !name ||
+          name.length > 40 ||
+          seen.has(name.toLowerCase()) ||
+          (row.unit !== undefined && row.unit !== common.unit) ||
+          row.labels !== undefined
+        )
+          return;
+        seen.add(name.toLowerCase());
+        rows.push({ name, values: row.values });
+      }
+      return { ...common, type, series: rows };
+    }
+    if (!validValues(values, names.length)) return;
     if (type === 'pie' && (values.some((n) => n < 0) || !values.some((n) => n > 0))) return;
-    return { type, title: title.trim(), unit: unit.trim(), labels: names, values };
+    return { ...common, type, values };
   } catch {
     return;
   }

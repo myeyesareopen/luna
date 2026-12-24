@@ -1,6 +1,33 @@
 // SVG coordinates use the actual card width in CSS pixels.
 export type Point = { x: number; y: number };
 
+// Each series keeps its own first observation as a fixed baseline when scrubbing.
+export function comparison(series: { values: number[] }[], unit: string) {
+  if (
+    series.length < 2 ||
+    /%|％|百分|百分点/.test(unit) ||
+    series.some((row) => row.values[0] <= 0 || row.values.some((v) => v < 0))
+  )
+    return;
+  const first = series.map((row) => row.values[0]);
+  return {
+    preferChange: Math.max(...first) >= 3 * Math.min(...first),
+    changes: series.map((row) =>
+      row.values.map((n) => ((n - row.values[0]) / row.values[0]) * 100),
+    ),
+  };
+}
+
+export function changeLabel(n: number) {
+  if (Math.abs(n) >= 1e5 || (n !== 0 && Math.abs(n) < 0.005))
+    return (n > 0 ? '+' : '') + n.toExponential(2) + '%';
+  return (
+    (n > 0 ? '+' : '') +
+    n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) +
+    '%'
+  );
+}
+
 export function scale(values: number[], bars: boolean) {
   let min = Math.min(...values);
   let max = Math.max(...values);

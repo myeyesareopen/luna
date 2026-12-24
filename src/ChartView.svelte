@@ -1,6 +1,15 @@
 <script lang="ts">
   import { ChartNoAxesColumn, ChartPie, ChartSpline, Table2 } from 'lucide-svelte';
-  import { axisLabel, axisNames, curve, displayValue, scale, slices } from './chartGeometry';
+  import {
+    axisLabel,
+    axisNames,
+    comparison,
+    changeLabel,
+    curve,
+    displayValue,
+    scale,
+    slices,
+  } from './chartGeometry';
   import type { Chart } from './richText';
 
   let { chart }: { chart: Chart } = $props();
@@ -10,10 +19,26 @@
   let width = $state(340);
   const bars = $derived(chart.type === 'bar');
   const pie = $derived(chart.type === 'pie');
-  const values = $derived(chart.values);
-  const count = $derived(values.length);
+  const multi = $derived(!!chart.series);
+  const rows = $derived(chart.series ?? [{ name: '', values: chart.values }]);
+  const values = $derived(rows[0].values);
+  const count = $derived(chart.labels.length);
+  const comparisonData = $derived(
+    chart.type === 'line' && multi ? comparison(rows, chart.unit) : undefined,
+  );
+  let mode = $state<'raw' | 'change'>();
+  const relative = $derived(
+    !!comparisonData && (mode ? mode === 'change' : comparisonData.preferChange),
+  );
+  let hidden = $state<number[]>([]);
+  const visible = $derived(rows.map((_, i) => i).filter((i) => !hidden.includes(i)));
+  function toggleSeries(index: number) {
+    if (hidden.includes(index)) hidden = hidden.filter((i) => i !== index);
+    else if (visible.length > 1) hidden = [...hidden, index];
+  }
   const active = $derived(
-    selected ?? (chart.type === 'line' ? count - 1 : values.indexOf(Math.max(...values))),
+    selected ??
+      (chart.type === 'line' ? count - 1 : multi ? 0 : values.indexOf(Math.max(...values))),
   );
   const sum = $derived(values.reduce((a, b) => a + b, 0));
   const sectors = $derived(pie ? slices(values) : []);
@@ -32,10 +57,36 @@
   const percent = (i: number) =>
     (sectors[i].fraction * 100).toLocaleString('en-US', { maximumFractionDigits: 2 }) + '%';
   const unit = $derived(chart.unit ? ' ' + chart.unit : '');
-  const caption = $derived(chart.labels[active] + ' · ' + displayValue(values[active]) + unit);
-  const axis = $derived(scale(values, bars));
+  const caption = $derived(
+    chart.labels[active] +
+      ' · ' +
+      visible
+        .map(
+          (i) =>
+            rows[i].name +
+            ' ' +
+            displayValue(rows[i].values[active]) +
+            unit +
+            (relative && comparisonData
+              ? ' ' + changeLabel(comparisonData.changes[i][active])
+              : ''),
+        )
+        .join('，'),
+  );
+  const plotValues = $derived(
+    relative && comparisonData ? comparisonData.changes : rows.map((row) => row.values),
+  );
+  const axis = $derived(
+    scale(
+      visible.flatMap((i) => plotValues[i]),
+      bars,
+    ),
+  );
   const ticks = $derived(
-    axis.ticks.map((v) => ({ value: v, label: axisLabel(v, axis.ticks[0] - axis.ticks[1]) })),
+    axis.ticks.map((v) => ({
+      value: v,
+      label: axisLabel(v, axis.ticks[0] - axis.ticks[1]) + (relative ? '%' : ''),
+    })),
   );
   const w = $derived(Math.max(208, width));
   const left = $derived(
@@ -46,13 +97,19 @@
   const right = $derived(w - 10);
   const inner = $derived(right - left);
   const step = $derived(inner / (bars ? count : Math.max(1, count - 1)));
-  const barWidth = $derived(Math.min(step * 0.64, 42));
+  const barStep = $derived(
+    Math.min((step * (multi ? 0.82 : 0.64)) / visible.length, multi ? 28 : 42),
+  );
+  const barWidth = $derived(visible.length === 1 ? barStep : Math.max(0.5, barStep * 0.86));
   const y = (v: number) => bottom - ((v - axis.low) / (axis.high - axis.low)) * (bottom - top);
-  const points = $derived(
-    values.map((v, i) => ({ x: left + (i + (bars ? 0.5 : 0)) * step, y: y(v) })),
+  const x = (i: number) => left + (i + (bars ? 0.5 : 0)) * step;
+  const lines = $derived(
+    visible.map((index) => {
+      const points = plotValues[index].map((v, i) => ({ x: x(i), y: y(v) }));
+      return { index, points, path: bars || pie ? '' : curve(points), color: colors[index] };
+    }),
   );
   const labels = $derived(axisNames(chart.labels, inner, bars));
-  const path = $derived(!bars && !pie ? curve(points) : '');
   const baseline = $derived(y(0));
 
   function inspect(e: PointerEvent) {
@@ -91,29 +148,71 @@
   {#if asTable}
     <div class="numbers">
       <table>
-        <thead
-          ><tr
-            ><th>项目</th><th>数值{chart.unit ? '（' + chart.unit + '）' : ''}</th>{#if pie}<th
-                >占比</th
-              >{/if}</tr
-          ></thead
-        >
+        <thead>
+          <tr>
+            <th>{chart.type === 'line' ? '时间' : '项目'}</th>
+            {#each rows as row}
+              <th>{row.name || '数值'}{chart.unit ? '（' + chart.unit + '）' : ''}</th>
+            {/each}
+            {#if pie}<th>占比</th>{/if}
+          </tr>
+        </thead>
         <tbody>
-          {#each values as value, i}
-            <tr
-              ><td>{chart.labels[i]}</td><td>{displayValue(value)}</td>{#if pie}<td>{percent(i)}</td
-                >{/if}</tr
-            >
+          {#each chart.labels as label, i}
+            <tr>
+              <td>{label}</td>
+              {#each rows as row}
+                <td>{displayValue(row.values[i])}</td>
+              {/each}
+              {#if pie}<td>{percent(i)}</td>{/if}
+            </tr>
           {/each}
         </tbody>
       </table>
     </div>
   {:else}
-    <div class="metric">
-      <strong>{displayValue(values[active])}</strong>
-      {#if chart.unit}<span class="unit">{chart.unit}</span>{/if}
-      <span class="name" title={chart.labels[active]}>{chart.labels[active]}</span>
-    </div>
+    {#if multi}
+      <div class="comparison">
+        <span class="asof">{chart.labels[active]}{unit ? ' · ' + chart.unit : ''}</span>
+        {#if comparisonData}
+          <div class="modes" role="group" aria-label="纵轴刻度">
+            <button aria-pressed={!relative} onclick={() => (mode = 'raw')}>原值</button>
+            <button aria-pressed={relative} onclick={() => (mode = 'change')}>较起点涨跌</button>
+          </div>
+        {/if}
+      </div>
+      <div class="series-list">
+        {#each rows as row, i}
+          <button
+            class={['series', { off: hidden.includes(i) }]}
+            style:--swatch={colors[i]}
+            aria-pressed={!hidden.includes(i)}
+            aria-label={row.name + '，' + displayValue(row.values[active]) + unit}
+            disabled={!hidden.includes(i) && visible.length === 1}
+            title={row.name +
+              ' · ' +
+              (hidden.includes(i)
+                ? '显示系列'
+                : visible.length === 1
+                  ? '至少显示一个系列'
+                  : '隐藏系列')}
+            onclick={() => toggleSeries(i)}
+          >
+            <span class="key"><i></i><b>{row.name}</b></span>
+            <strong>{displayValue(row.values[active])}</strong>
+            {#if comparisonData}
+              <span class="delta">{changeLabel(comparisonData.changes[i][active])}</span>
+            {/if}
+          </button>
+        {/each}
+      </div>
+    {:else}
+      <div class="metric">
+        <strong>{displayValue(values[active])}</strong>
+        {#if chart.unit}<span class="unit">{chart.unit}</span>{/if}
+        <span class="name" title={chart.labels[active]}>{chart.labels[active]}</span>
+      </div>
+    {/if}
     {#if pie}
       <div class="composition">
         <svg
@@ -173,7 +272,7 @@
               x2={right}
               y1={y(tick.value)}
               y2={y(tick.value)}
-              stroke={bars && tick.value === 0 ? '#889db8' : '#354357'}
+              stroke={(bars || relative) && tick.value === 0 ? '#889db8' : '#354357'}
               stroke-dasharray={tick.value === 0 ? '' : '3 3'}
             />
             <text
@@ -185,54 +284,72 @@
             >
           {/each}
           {#if bars}
-            {#each points as p, i}
-              <rect
-                x={p.x - barWidth / 2}
-                y={Math.min(p.y, baseline)}
-                width={barWidth}
-                height={Math.abs(p.y - baseline)}
-                rx={Math.min(4, barWidth / 4)}
-                fill={values[i] < 0 ? '#ffa996' : '#68dfcf'}
-                opacity={i === active ? 1 : 0.68}
-              />
+            {#each lines as line, group}
+              {#each line.points as p, i}
+                <rect
+                  x={p.x + (group - (visible.length - 1) / 2) * barStep - barWidth / 2}
+                  y={Math.min(p.y, baseline)}
+                  width={barWidth}
+                  height={Math.abs(p.y - baseline)}
+                  rx={Math.min(4, barWidth / 4)}
+                  fill={multi ? line.color : values[i] < 0 ? '#ffa996' : '#68dfcf'}
+                  opacity={i === active ? 1 : 0.68}
+                />
+              {/each}
             {/each}
           {:else}
-            <path
-              d={path + ' L' + right + ',' + bottom + ' L' + left + ',' + bottom + ' Z'}
-              fill={'url(#' + id + '-fill)'}
-            />
-            <path d={path} fill="none" stroke="#69e6d4" stroke-width="2.3" stroke-linecap="round" />
+            {#if !multi}
+              <path
+                d={lines[0].path + ' L' + right + ',' + bottom + ' L' + left + ',' + bottom + ' Z'}
+                fill={'url(#' + id + '-fill)'}
+              />
+            {/if}
             <line
-              x1={points[active].x}
-              x2={points[active].x}
+              x1={x(active)}
+              x2={x(active)}
               y1={top}
               y2={bottom}
               stroke="#8cdacb8c"
               stroke-dasharray="3 3"
             />
-            {#if count <= 16}
-              {#each points as p}<circle
-                  cx={p.x}
-                  cy={p.y}
-                  r="2.7"
-                  fill="#192d3b"
-                  stroke="#77e9db"
-                  stroke-width="1.5"
-                />{/each}
-            {/if}
-            <circle cx={points[active].x} cy={points[active].y} r="8" fill="#7cf9e138" />
-            <circle
-              cx={points[active].x}
-              cy={points[active].y}
-              r="4.3"
-              fill="#6fe8d5"
-              stroke="#efffff"
-              stroke-width="1.6"
-            />
+            {#each lines as line (line.index)}
+              <path
+                d={line.path}
+                fill="none"
+                stroke={line.color}
+                stroke-width="2.3"
+                stroke-linecap="round"
+              />
+              {#if count <= 16}
+                {#each line.points as p}<circle
+                    cx={p.x}
+                    cy={p.y}
+                    r="2.7"
+                    fill="#192d3b"
+                    stroke={line.color}
+                    stroke-width="1.5"
+                  />{/each}
+              {/if}
+              <circle
+                cx={x(active)}
+                cy={line.points[active].y}
+                r="8"
+                fill={line.color}
+                opacity="0.22"
+              />
+              <circle
+                cx={x(active)}
+                cy={line.points[active].y}
+                r="4.3"
+                fill={line.color}
+                stroke="#efffff"
+                stroke-width="1.6"
+              />
+            {/each}
           {/if}
           {#each labels as item}
             <text
-              x={Math.max(item.half, Math.min(w - item.half, points[item.index].x))}
+              x={Math.max(item.half, Math.min(w - item.half, x(item.index)))}
               y="161"
               text-anchor="middle"
               class={{ bright: item.index === active }}>{item.short}</text
@@ -288,6 +405,7 @@
     justify-content: space-between;
   }
   .heading {
+    text-wrap: balance;
     font-size: 14px;
     font-weight: 600;
     line-height: 1.45;
@@ -327,6 +445,122 @@
   .name {
     margin-left: auto;
     max-width: 100%;
+  }
+  .comparison,
+  .modes,
+  .key {
+    display: flex;
+    align-items: center;
+  }
+  .comparison {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    margin: 10px 0 8px;
+    gap: 6px;
+    color: #b9c9de;
+    font-size: 12px;
+  }
+  .modes {
+    background: #09121f99;
+    border-radius: 8px;
+    padding: 3px;
+  }
+  .modes button {
+    padding: 3px 8px;
+    font-size: 11.5px;
+    border-radius: 6px;
+  }
+  .modes button[aria-pressed='true'] {
+    background: #294053;
+    box-shadow: 0 1px 3px #0002;
+    color: #b3fff2;
+    font-weight: 600;
+  }
+  .series-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    margin: 0 0 9px;
+  }
+  .series {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 6px;
+    border: 1px solid #c5e1ff1f;
+    border-radius: 9px;
+    padding: 6px 9px;
+    background: #c1deff08;
+    text-align: left;
+  }
+  .series:disabled {
+    opacity: 1;
+    cursor: default;
+  }
+  .series:not(:disabled):hover {
+    background: #bad4f514;
+  }
+  .series.off {
+    opacity: 0.55;
+  }
+  .series.off .key {
+    text-decoration: line-through;
+  }
+  .key {
+    font-size: 12px;
+    color: var(--swatch);
+    gap: 6px;
+    min-width: 0;
+  }
+  .key b {
+    font-weight: 600;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  .key i {
+    width: 13px;
+    height: 3px;
+    border-radius: 4px;
+    background: var(--swatch);
+    flex: none;
+  }
+  .delta {
+    grid-row: 1;
+    grid-column: 2;
+    font-size: 12px;
+    color: var(--swatch);
+    max-width: 9em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .series strong {
+    grid-column: 1/-1;
+    font-size: 17px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    min-width: 0;
+  }
+  @container (max-width: 284px) {
+    .series-list {
+      grid-template-columns: 1fr;
+    }
+    .series {
+      grid-template-columns: minmax(40px, 1fr) auto auto;
+      gap: 6px;
+    }
+    .series strong {
+      grid-column: 2;
+      font-size: 14px;
+    }
+    .delta {
+      grid-column: 3;
+    }
+    .comparison {
+      font-size: 11px;
+    }
+    .modes button {
+      padding: 3px 5px;
+    }
   }
   .plot {
     position: relative;
@@ -415,7 +649,7 @@
   .numbers {
     margin-top: 9px;
     overflow: auto;
-    max-height: 240px;
+    max-height: 275px;
     border-radius: 6px;
   }
   .numbers th,
@@ -432,9 +666,18 @@
   .numbers th:first-child,
   .numbers td:first-child {
     text-align: left;
+    min-width: 52px;
     white-space: normal;
     word-break: normal;
     overflow-wrap: anywhere;
+    position: sticky;
+    left: 0;
+  }
+  .numbers td:first-child {
+    background: #152338;
+  }
+  .numbers th:first-child {
+    z-index: 1;
   }
   @container (max-width: 262px) {
     .composition {
