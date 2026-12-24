@@ -15,6 +15,7 @@ pub(super) struct Transport {
     stdin: ChildStdin,
     stdout: Lines<BufReader<ChildStdout>>,
     seq: u64,
+    _temp: Option<tempfile::TempDir>,
 }
 
 pub(super) fn response(mut frame: V) -> Result<V> {
@@ -27,7 +28,10 @@ pub(super) fn response(mut frame: V) -> Result<V> {
 
 impl Transport {
     pub fn spawn() -> Result<Self> {
-        Self::from_child(launcher::launch()?)
+        let (child, temp) = launcher::launch()?;
+        let mut wire = Self::from_child(child)?;
+        wire._temp = Some(temp);
+        Ok(wire)
     }
 
     pub(super) fn from_child(mut child: Child) -> Result<Self> {
@@ -39,6 +43,7 @@ impl Transport {
             stdin,
             stdout,
             seq: 0,
+            _temp: None,
         })
     }
     pub async fn send(&mut self, frame: V) -> Result<()> {

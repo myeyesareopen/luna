@@ -93,14 +93,24 @@ pub async fn login() -> Result<()> {
     Ok(())
 }
 
-pub fn launch() -> Result<Child> {
-    command()?
+pub fn launch() -> Result<(Child, tempfile::TempDir)> {
+    let mut cmd = command()?;
+    // Windows sandbox preparation can stall on a large shared TEMP tree.
+    // Keep each app-server's temporary files scoped to that job.
+    let temp = tempfile::Builder::new()
+        .prefix("job-")
+        .tempdir_in(crate::store::home().join("runtime"))?;
+    let child = cmd
+        .env("TEMP", temp.path())
+        .env("TMP", temp.path())
+        .env("TMPDIR", temp.path())
         .args(["app-server", "--listen", "stdio://"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .context("无法启动内置 Codex CLI")
+        .context("无法启动内置 Codex CLI")?;
+    Ok((child, temp))
 }
 
 pub fn physical(path: &str) -> Result<String> {
