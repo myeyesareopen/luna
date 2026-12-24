@@ -425,6 +425,70 @@ pre {
   overflow-wrap: anywhere;
   text-align: left;
 }
+.rich .table-scroll {
+  max-width: 100%;
+  margin: 9px 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid #cde3ff35;
+  border-radius: 10px;
+  background: #0b1629d9;
+  white-space: normal;
+  overflow-wrap: normal;
+  scrollbar-color: #9fb6ce80 transparent;
+  scrollbar-width: thin;
+}
+.rich .table-scroll:only-child {
+  margin: 0;
+}
+.rich .table-scroll:focus-visible {
+  outline: 2px solid var(--a);
+  outline-offset: -2px;
+}
+.rich table {
+  width: 100%;
+  border-spacing: 0;
+  color: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.rich th,
+.rich td {
+  padding: 6px;
+  vertical-align: top;
+  word-break: keep-all;
+  max-width: 22em;
+  overflow-wrap: break-word;
+}
+.rich table .link {
+  overflow-wrap: break-word;
+}
+.rich th {
+  background: #94bddc22;
+  color: #d7ecff;
+  font-weight: 600;
+}
+.rich td {
+  border-top: 1px solid #bfdfff20;
+}
+.rich tbody tr:nth-child(even) {
+  background: #aecbff09;
+}
+.rich tbody tr:hover {
+  background: #75ebdd12;
+}
+.user .table-scroll {
+  border-color: #133b462b;
+  background: #effffadb;
+}
+.user th {
+  color: inherit;
+  background: #135c641c;
+}
+.user td {
+  border-color: #133b4624;
+}
 pre,
 code {
   font:
@@ -795,6 +859,9 @@ main.conversation:before {
   color: inherit;
   line-height: 1.67;
   font-size: 15px;
+}
+.message .bubble:has(.table-scroll) {
+  max-width: 100%;
 }
 .user .bubble {
   background: rgba(192, 244, 237, var(--opacity));
