@@ -8,5 +8,7 @@ src-tauri/gen/
 .vscode/
 voice-models/
 /codex-runtime/
+/office-runtime/
+__pycache__/
 *.exe
 

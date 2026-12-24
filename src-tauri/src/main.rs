@@ -389,6 +389,7 @@ fn main() {
                 return Ok(());
             }
             let settings = preferences::load(app.handle())?;
+            tauri::async_runtime::spawn_blocking(codex::office::prepare);
             let lang = settings.locale.clone();
             app.manage(preferences::Shared::new(settings));
             let open = MenuItem::with_id(

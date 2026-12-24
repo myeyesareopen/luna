@@ -8,8 +8,8 @@ use tokio::process::{Child, Command};
 
 const RUNTIME: &str = env!("LUNA_CODEX_DIR");
 
-fn runtime(dir: &Path) -> Result<PathBuf> {
-    let mut path = dir.join(RUNTIME);
+pub(super) fn resource(dir: &Path, name: &str) -> PathBuf {
+    let mut path = dir.join(name);
     // Only Cargo targets may use the checkout. Never use a global executable.
     if !path.exists() {
         let target = if dir.ends_with("deps") {
@@ -21,10 +21,15 @@ fn runtime(dir: &Path) -> Result<PathBuf> {
             || target.ends_with("src-tauri/target/debug")
         {
             if let Some(repo) = target.ancestors().nth(3) {
-                path = repo.join(RUNTIME);
+                path = repo.join(name);
             }
         }
     }
+    path
+}
+
+fn runtime(dir: &Path) -> Result<PathBuf> {
+    let path = resource(dir, RUNTIME);
     ensure!(
         [
             "bin/codex.exe",

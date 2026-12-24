@@ -1,6 +1,7 @@
 //! One local Codex app-server process and a single thread per active job.
 mod events;
 mod launcher;
+pub(crate) mod office;
 mod transport;
 use crate::store::{home, s, Task};
 use anyhow::{ensure, Context, Result};
@@ -325,6 +326,11 @@ impl Client {
             physical(root)?
         };
         let mut p = thread_params(self.role, &cwd, &self.config);
+        if matches!(self.role, Role::Workspace | Role::ReadOnly) {
+            let guide = office::instructions().await;
+            p["developerInstructions"] =
+                json!(format!("{}\n{guide}", s(&p["developerInstructions"])));
+        }
         let method = if session.is_empty() {
             "thread/start"
         } else {

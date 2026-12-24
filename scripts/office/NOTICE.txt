@@ -1,0 +1,26 @@
+Luna Office for Windows x64
+
+The Luna Office skills are adapted for the bundled Windows tools. Reference
+guides contain selected and abridged portions of Anthropic's docx, pptx,
+xlsx and pdf skills. Source revision and license:
+https://github.com/anthropics/skills/tree/719bc4d770751e89b8937629f83a2f87bcdef070/skills
+See the Apache License 2.0 in each skills/luna-*/LICENSE.txt.
+
+The following runtime components and their license files are in runtime.zip.
+Luna extracts the archive into the user's local Luna/office directory.
+
+LibreOffice 26.8.4.1 by The Document Foundation and contributors.
+Luna distributes a subset of unmodified files from the Windows x64 release
+for local document conversion. See lo/license.txt, lo/LICENSE.html,
+lo/CREDITS.fodt and lo/NOTICE for MPL 2.0 terms and third-party notices.
+Corresponding source code is available from The Document Foundation at
+https://download.documentfoundation.org/libreoffice/src/26.8.4/
+https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.4.1/src/
+https://git.libreoffice.org/core/+/5c56e20be6e87f32decd2f2b2a1193561a2fb49b
+
+Python 3.13.12, Python Software Foundation, with a custom isolated module path.
+See python/LICENSE.txt and the individual package metadata and licenses in
+python/Lib/site-packages, including the PDFium notices in pypdfium2's licenses.
+
+Node.js 24.24.0, OpenJS Foundation and contributors. See node/LICENSE and
+package licenses under node/node_modules, including PptxGenJS and docx.

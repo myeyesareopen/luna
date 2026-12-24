@@ -88,6 +88,19 @@ Luna 通过 `codex app-server --listen stdio://` 通信，按会话核对账号�
 - 任务线程由 Codex 在其用户目录管理，不受 Luna 数据库加密保护。删除 Luna 聊天不会删除任务、Codex 记录或文件。临时聊天、路由、进度核查和搜索使用临时线程。
 - 模型所需的文字、相关偏好、资料和工具输出会经 Codex 发给本机配置的模型服务。不要通过对话提供密码、验证码或密钥。这里使用本机个人登录，商业或托管服务需另行确认授权，参见 [Codex 身份验证说明](https://learn.chatgpt.com/docs/app-server#auth-endpoints)。
 
+## 内置办公技能
+
+直接要求 Luna 制作、读取或修改 PowerPoint、Word、Excel 和 PDF 即可。它会在当前项目处理文件并返回可点击的本地链接。明确要求操作某个已打开的窗口时仍走桌面控制。
+
+| 技能 | 常用操作 |
+| --- | --- |
+| `luna-pptx` | 制作可编辑幻灯片、套用模板、导出 PDF、逐页生成预览、提示越界和文字重叠 |
+| `luna-docx` | 编辑段落、表格和样式、检查分页、导出 PDF |
+| `luna-xlsx` | 清理表格、生成公式和图表、重算并保留原始公式 |
+| `luna-pdf` | 提取文字和表格、合并、拆分、旋转、填表及逐页检查 |
+
+安装包自带私有 Python、Node.js、文档库、PDFium 和 LibreOffice 转换组件。首次启动会在后台校验并解包到 `%LOCALAPPDATA%\Luna\office`，约需 832 MiB 可用空间。无需额外安装 Office、插件或解释器，也不会更改系统文件关联。办公工具可以离线运行，模型对话仍需登录并联网。转换引擎与 Microsoft Office 的字体、分页及部分公式支持有差异。预览中的版面提示需要结合页面检查。脚本不会主动运行文档宏。
+
 ## 开发
 
 环境需要 Windows x64、Rust MSVC 工具链、Visual Studio C++ Build Tools、Windows SDK、WebView2、Node.js 和 Python 3.11+。自动安装脚本使用系统自带的 Windows PowerShell 5.1（`powershell.exe`）。项目使用 npm 锁文件和 Cargo.lock。
@@ -96,6 +109,7 @@ Luna 通过 `codex app-server --listen stdio://` 通信，按会话核对账号�
 Set-Location F:\luna
 npm.cmd ci
 npm.cmd run runtime:setup
+npm.cmd run office:test
 npm.cmd run voice:test
 npm.cmd run check
 npm.cmd run tauri -- dev
@@ -105,7 +119,9 @@ npm.cmd run tauri -- dev
 
 日常更新运行 `npm.cmd run release`，生成 `src-tauri/target/release/bundle/nsis/Luna_0.1.0_x64-setup.exe` 并更新根目录的开发副本。分发只需这一个安装程序。构建和校验成功后，安装脚本会等待对话请求、后台任务和待审批任务结束，让 Luna 保存数据并退出，然后替换项目根目录的 `Luna.exe` 并自动启动。请让发布命令运行到结束。若 Luna 已关闭，更新后也会自动启动。正常对话与记忆会保留，临时对话和未发送的草稿不会保留。
 
-只编译时用 `npm.cmd run build:desktop`，产物位于 `src-tauri\target\release\luna.exe`。使用 `npm.cmd run bundle:desktop` 将已构建的版本及准备好的资源打包。手动移动开发副本时，需同时保留 `codex-runtime` 对应版本目录和 `voice-models`。重新安装已构建的版本可用 `npm.cmd run install:desktop`。更新前的版本备份在 `src-tauri\target\Luna-previous.exe`。
+办公环境由 `npm.cmd run office:setup` 生成。首次构建会下载并校验固定版本的二进制和 Python wheel，按独立 npm 锁文件安装 Node 依赖，用 Windows Installer 的管理解包模式读取 LibreOffice。构建缓存可用 `LUNA_OFFICE_CACHE` 指定。技能来源及运行时许可见 [NOTICE.txt](scripts/office/NOTICE.txt)。`office:test` 在只有 Windows 系统目录的 PATH 下运行四种格式的读写、重算和预览测试。
+
+只编译时用 `npm.cmd run build:desktop`，产物位于 `src-tauri\target\release\luna.exe`。使用 `npm.cmd run bundle:desktop` 将已构建的版本及准备好的资源打包。手动移动开发副本时，需同时保留 `codex-runtime` 对应版本目录、`voice-models`、`office-runtime`、`skills/luna-*` 和 `scripts/office/office.py`。重新安装已构建的版本可用 `npm.cmd run install:desktop`。更新前的版本备份在 `src-tauri\target\Luna-previous.exe`。
 
 ```powershell
 Set-Location F:\luna\src-tauri

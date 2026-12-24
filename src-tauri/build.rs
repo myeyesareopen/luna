@@ -1,4 +1,13 @@
 fn main() {
+    let office = "../office-runtime/manifest.json";
+    println!("cargo:rerun-if-changed={office}");
+    if let Ok(data) = std::fs::read_to_string(office) {
+        let manifest: serde_json::Value = serde_json::from_str(&data).unwrap();
+        println!(
+            "cargo:rustc-env=LUNA_OFFICE_SHA256={}",
+            manifest["sha256"].as_str().unwrap()
+        );
+    }
     let runtime: serde_json::Value =
         serde_json::from_str(include_str!("../scripts/codex/runtime.json")).unwrap();
     println!(

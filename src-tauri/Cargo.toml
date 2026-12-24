@@ -12,6 +12,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 winreg = "0.56"
 sha2 = "0.11"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 regex = "1"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
