@@ -57,6 +57,28 @@ pub struct Chat {
     pub pending_details: String,
     pub through: usize,
     pub private: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub current_task: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub previous_task: String,
+    #[serde(skip)]
+    pub view: Option<WindowView>,
+}
+
+// A single-frame answer has no persistent worker. Only retain the original
+// request and target in this chat, never the pixels or a persisted HWND.
+#[derive(Clone, Debug)]
+pub struct WindowView {
+    pub target: crate::foreground::Target,
+    pub request: String,
+    pub limited: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BoundWindow {
+    pub inspect: bool,
+    #[serde(skip)]
+    pub target: Option<crate::foreground::Target>,
 }
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
 pub struct Memory {
@@ -77,12 +99,14 @@ pub struct Task {
     pub session: String,
     pub agent: String,
     pub computer: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bound: Option<BoundWindow>,
     pub legacy: bool,
     pub session_role: String,
     pub session_account: String,
     pub session_root: String,
     #[serde(skip)]
-    pub pending: Vec<String>,
+    pub pending: Vec<(String, Option<serde_json::Value>)>,
     #[serde(skip)]
     pub pending_write: bool,
     #[serde(skip)]
@@ -142,6 +166,51 @@ pub struct Data {
     pub aliases: std::collections::BTreeMap<String, String>,
 }
 impl Data {
+    // Only a successful user dispatch or explicit selection changes focus.
+    // In particular, completion messages can arrive in any order.
+    pub fn select_task(&mut self, chat: &str, task: &str) {
+        if let Some(c) = self.chats.iter_mut().find(|c| c.id == chat && !c.private) {
+            if c.current_task != task {
+                if !c.current_task.is_empty() {
+                    c.previous_task = std::mem::take(&mut c.current_task);
+                }
+                c.current_task = task.into();
+            }
+            c.view = None;
+        }
+    }
+
+    pub fn selected_task(&self, c: &Chat) -> Option<&Task> {
+        self.tasks.iter().find(|t| {
+            !c.private
+                && !c.current_task.is_empty()
+                && t.id == c.current_task
+                && t.chat == c.id
+                && !t.private
+                && !t.legacy
+        })
+    }
+
+    pub fn task_window<'a>(&'a self, c: &'a Chat) -> Option<&'a crate::foreground::Target> {
+        self.selected_task(c)
+            .and_then(|t| t.bound.as_ref()?.target.as_ref())
+            .or_else(|| c.view.as_ref().map(|v| &v.target))
+    }
+
+    pub fn display_window<'a>(
+        &'a self,
+        c: &'a Chat,
+        wake: Option<&'a crate::foreground::Target>,
+    ) -> Option<&'a crate::foreground::Target> {
+        if c.private {
+            return None;
+        }
+        if self.selected_task(c).is_some_and(|t| t.bound.is_some()) || c.view.is_some() {
+            return self.task_window(c);
+        }
+        wake
+    }
+
     pub fn new_chat(&mut self, private: bool) {
         self.active = id();
         self.chats.insert(
@@ -199,9 +268,17 @@ impl Data {
     }
     pub fn forget_context(&mut self) {
         for c in &mut self.chats {
+            c.current_task.clear();
+            c.previous_task.clear();
+            c.view = None;
             c.summary.clear();
             c.pending_details.clear();
             c.through = c.messages.len();
+        }
+        for task in &mut self.tasks {
+            if let Some(bound) = &mut task.bound {
+                bound.target = None;
+            }
         }
     }
     fn import_history(&mut self) {

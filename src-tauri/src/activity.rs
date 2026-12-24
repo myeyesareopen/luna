@@ -112,19 +112,24 @@ pub fn route(d: &Data, chat: &Chat, text: &str, decision: &mut V) -> Option<Look
             || (action == "lookup"
                 && !s(&decision["query"]).is_empty()
                 && current == s(&decision["query"]).to_lowercase()));
-    let prior_lookup = chat
-        .messages
-        .iter()
-        .skip(chat.through)
-        .rev()
-        .take_while(|m| m.role != "user")
-        .filter(|m| !m.task.is_empty())
-        .find_map(|m| {
-            d.tasks
-                .iter()
-                .find(|t| t.id == m.task && t.chat == chat.id && !t.private)
-        })
-        .and_then(|t| t.lookup.as_ref());
+    // A late report from an older lookup must not change the meaning of
+    // "再看一下". Use message order only for archives without a selection.
+    let prior_lookup = if let Some(selected) = d.selected_task(chat) {
+        selected.lookup.as_ref()
+    } else {
+        chat.messages
+            .iter()
+            .skip(chat.through)
+            .rev()
+            .take_while(|m| m.role != "user")
+            .filter(|m| !m.task.is_empty())
+            .find_map(|m| {
+                d.tasks
+                    .iter()
+                    .find(|t| t.id == m.task && t.chat == chat.id && !t.private)
+            })
+            .and_then(|t| t.lookup.as_ref())
+    };
     let follow = short_name && (asks_progress(&previous) || prior_lookup.is_some());
     let refresh = prior_lookup.is_some()
         && any(

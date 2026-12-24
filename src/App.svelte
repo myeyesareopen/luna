@@ -30,6 +30,8 @@
     Trash2,
     Brain,
     CircleDashed,
+    AppWindow,
+    X,
   } from 'lucide-svelte';
   import SpeechStage from './SpeechStage.svelte';
   import { controlSpeech, watchSpeech, type Speech } from './speech';
@@ -69,6 +71,7 @@
   });
   let chat: Chat | undefined = $derived(snap.data.chats.find((c) => c.id === snap.data.active)),
     tasks: Task[] = $derived(snap.data.tasks),
+    currentTask = $derived(tasks.find((t) => t.id === chat?.current_task && t.chat === chat?.id)),
     task: Task | undefined = $derived(tasks.find((t) => t.id === jobID)),
     selected: Project | undefined = $derived(snap.projects.find((p) => p.id === project));
   let screen = $state('chat'),
@@ -97,6 +100,7 @@
   let alpha = $state(Number(localStorage.getItem('glass') || 95)),
     still = $state(localStorage.getItem('still') === 'true');
   let previousCount = -1,
+    taskOnHide = '',
     lastSignal = $state(''),
     signalTimer: number,
     toastTimer: number;
@@ -106,6 +110,7 @@
     pending = false;
   const screens: Record<string, string> = {
     history: '对话记录',
+    cleanup: '清理历史对话',
     tasks: '任务列表',
     memory: '记忆',
     settings: '偏好设置',
@@ -116,6 +121,27 @@
   };
 
   let currentJobs = $derived(tasks.filter(busy));
+  let includeCurrent = $state(false);
+  let clearing = $state(false);
+  const protectedChats = $derived(new Set(tasks.filter((t) => busy(t) || t.approval).map((t) => t.chat)));
+  const cleanupChats = $derived(snap.data.chats.filter((c) =>
+    !c.private && !protectedChats.has(c.id) && (includeCurrent || c.id !== snap.data.active)
+  ));
+  async function clearHistory() {
+    if (clearing || !cleanupChats.length || snap.phase || !snap.ready) return;
+    const ids = cleanupChats.map((c) => c.id);
+    clearing = true;
+    try {
+      if (await run('clear_history', {
+        profile: snap.profile, active: snap.data.active, ids, includeCurrent, confirmed: true,
+      })) {
+        await page('chat');
+        toast(tr('已清理 {0} 条对话', String(ids.length)));
+      }
+    } finally {
+      clearing = false;
+    }
+  }
   $effect(() => {
     if (!orb) void invoke('speech_project', { project, root }).catch(toast);
   });
@@ -158,6 +184,7 @@
       }
       previousCount = n;
       const ch = next.data.chats.find((c) => c.id === next.data.active);
+      if (next.data.active !== snap.data.active || next.profile !== snap.profile) includeCurrent = false;
       const scroll =
         ch?.id !== chat?.id ||
         ((ch?.messages.length !== chat?.messages.length ||
@@ -208,6 +235,7 @@
   }
   async function page(to: string) {
     screen = to;
+    if (to === 'cleanup') includeCurrent = false;
     if (to === 'settings') workspace = ui.workspace;
     filter = '';
     confirm = '';
@@ -390,18 +418,19 @@
   $effect(syncPanelRegion);
 
   async function panelOpen() {
+    const reopening = !visible;
     visible = true;
     if (orb) return;
     panelReady = false;
     await refresh();
-    const requested = await invoke<boolean>('take_menu');
-    if (requested || job || screen !== 'chat') {
+    const requested = await invoke<'overview' | 'cleanup' | null>('take_menu');
+    if (requested || (job && (!task || taskOnHide !== (chat?.current_task || ''))) || (reopening && !job && screen !== 'chat')) {
       if (job) {
         drafts[jobID] = text;
         jobID = '';
         text = chatDraft;
       }
-      await page(requested ? 'overview' : 'chat');
+      await page(requested ?? 'chat');
     }
     if (screen === 'chat' && !job) {
       input?.focus();
@@ -422,6 +451,7 @@
       listen('luna-update', refresh),
       listen('panel-open', panelOpen),
       listen('panel-close', () => {
+        taskOnHide = chat?.current_task || '';
         visible = false;
         panelReady = false;
       }),
@@ -495,8 +525,23 @@
             <span class={['pill', { warn: task.status === 'failed' || task.status === 'waiting' }]}
               >{tr(labels[task.status])}</span
             >
+            {#if task.id === chat?.current_task}
+              <span class="pill">{tr('当前任务')}</span>
+            {:else if !task.legacy && !chat?.private}
+              <button class="sub" onclick={async () => {
+                if (await run('select_task', {id: jobID})) {
+                  project = root = '';
+                  origin = 'chat';
+                  await exitTask();
+                }
+              }}>{tr('设为当前任务')}</button>
+            {/if}
           </div>
           <h2>{task.title}</h2>
+          {#if task.bound && task.id === chat?.current_task && snap.wakeLabel && !busy(task)}
+            <button class="sub" onclick={() => run('bind_task_window', {id: jobID})}
+              >{tr('改用窗口')} · {snap.wakeLabel}</button>
+          {/if}
           {#if task.legacy}
             <p class="small">{tr('旧任务仅保留本地记录。继续时会将摘要交给新的 Codex 会话。')}</p>
             {#if task.checkpoint}<details>
@@ -590,10 +635,10 @@
             ></textarea>
             <div class="row">
               {#if task.lookup || task.computer || busy(task)}<span class="muted"
-                  >{task.read_only || task.lookup ? tr('只读') : tr('工作区写入')} · {task.name}</span
+                  >{task.read_only || task.lookup ? tr('只读') : tr('完全访问')} · {task.name}</span
                 >
               {:else}<label class="muted"
-                  ><input type="checkbox" bind:checked={allowWrite} /> {tr('允许工作区写入')}</label
+                  ><input type="checkbox" bind:checked={allowWrite} /> {tr('允许完全访问')}</label
                 >{/if}
               <button
                 class="send"
@@ -649,6 +694,26 @@
           {/if}
         </div>
       </section>
+      {#if currentTask && !chat?.private}
+        <button class="window-target current-task" title={currentTask.title}
+          onclick={() => viewTask(currentTask!.id)}>
+          <ListChecks size={15} />{tr('当前任务')}<bdi>{currentTask.title}</bdi><ChevronRight size={14} />
+        </button>
+      {/if}
+      {#if snap.windowLabel && !chat?.private}
+        <div class="window-target" title={tr('仅在你要求时读取此窗口') + ' · ' + snap.windowLabel}>
+          <AppWindow size={15} />
+          <bdi>{snap.windowLabel}</bdi>
+          <button
+            aria-label={tr('取消关联窗口')}
+            title={tr('取消关联窗口')}
+            onclick={async () => {
+              await run('dismiss_window');
+              input?.focus();
+            }}><X size={14} /></button
+          >
+        </div>
+      {/if}
       <div class="entrybar">
         <textarea
           rows="1"
@@ -729,12 +794,38 @@
           <button class="item" onclick={() => page('history')}
             ><History size={17} /><span>{tr('对话记录')}</span></button
           >
+          <button class="item" onclick={() => page('cleanup')}
+            ><Trash2 size={17} /><span>{tr('清理历史对话')}</span></button
+          >
           <button class="item" onclick={() => changeChat('', true)}
             ><LockKeyhole size={17} /><span>{tr('开始临时聊天')}</span></button
           >
           <button class="item" onclick={() => win('quit')}
             ><Power size={17} /><span>{tr('退出 Luna')}</span></button
           >
+        {:else if screen === 'cleanup'}
+          <div class="cleanup">
+            <p>{tr('仅删除当前本地档案的对话，无法撤销。任务记录、项目和记忆会保留。')}</p>
+            <p class="small">{tr('跳过临时对话和仍有任务运行的对话。')}</p>
+            {#if chat && !chat.private && !protectedChats.has(chat.id)}
+              <label class="row"><input type="checkbox" bind:checked={includeCurrent} disabled={clearing} />
+                {tr('同时清理当前对话')}</label>
+            {/if}
+            <div class="row">
+              <button class="sub" disabled={clearing} onclick={() => page('chat')}>{tr('取消')}</button>
+              <button class="sub warn" disabled={!snap.ready || !!snap.phase || clearing || !cleanupChats.length}
+                onclick={clearHistory}><Trash2 size={15} />{tr('清理 {0} 条对话', String(cleanupChats.length))}</button>
+            </div>
+            {#if !cleanupChats.length}
+              <p class="small">{tr('没有可清理的历史对话。')}</p>
+            {/if}
+          </div>
+          {#each cleanupChats as c (c.id)}
+            <div class="entry">
+              <MessageSquare size={15} /><span>{c.messages.length ? c.title : tr(c.title)}</span>
+              <small>{tr('消息数')} · {c.messages.length}</small>
+            </div>
+          {/each}
         {:else if screen === 'history'}
           <button class="item highlight" onclick={() => changeChat()}
             ><Plus size={16} /> {tr('新对话')}</button

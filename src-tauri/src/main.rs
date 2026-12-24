@@ -2,6 +2,7 @@
 mod activity;
 mod codex;
 mod engine;
+mod foreground;
 mod local_link;
 mod preferences;
 mod router;
@@ -9,7 +10,10 @@ mod speech;
 mod store;
 mod voice;
 use anyhow::{Context, Result};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::TrayIconBuilder,
@@ -17,7 +21,7 @@ use tauri::{
     WebviewWindowBuilder,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-static MENU_REQUESTED: AtomicBool = AtomicBool::new(false);
+static MENU_REQUESTED: Mutex<Option<&'static str>> = Mutex::new(None);
 static EXPANDING: AtomicBool = AtomicBool::new(false);
 const EXIT_FOR_UPDATE: &str = "--exit-for-update=";
 const VOICE_PREVIEW: &str = "--voice-preview";
@@ -64,8 +68,10 @@ fn dock(a: &App, reset: bool) -> Result<()> {
     orb.show()?;
     Ok(())
 }
-fn expand(a: &App) -> Result<()> {
+fn expand(a: &App, target: Option<foreground::Target>) -> Result<()> {
     let orb = a.get_webview_window("main").context("小球不可用")?;
+    // The first webview can request its initial snapshot during build().
+    engine::set_panel_target(a, target);
     let panel = if let Some(w) = a.get_webview_window("panel") {
         w
     } else {
@@ -119,6 +125,7 @@ fn expand(a: &App) -> Result<()> {
     Ok(())
 }
 fn collapse(a: &App) -> Result<()> {
+    engine::set_panel_target(a, None);
     if let Some(w) = a.get_webview_window("panel") {
         set_panel_visible(&w, false)?;
         let _ = w.emit("panel-close", ());
@@ -132,11 +139,12 @@ fn collapse(a: &App) -> Result<()> {
     }
     Ok(())
 }
-fn toggle(a: &App) {
+fn toggle(a: &App, clicked: bool) {
     let a = a.clone();
     if EXPANDING.swap(true, Ordering::SeqCst) {
         return;
     }
+    let target = foreground::panel_wake(clicked);
     tauri::async_runtime::spawn(async move {
         let _ = if a
             .get_webview_window("panel")
@@ -144,7 +152,7 @@ fn toggle(a: &App) {
         {
             collapse(&a)
         } else {
-            expand(&a)
+            expand(&a, target)
         };
         EXPANDING.store(false, Ordering::SeqCst);
     });
@@ -280,14 +288,17 @@ mod panel_tests {
     }
 }
 #[tauri::command]
-fn take_menu() -> bool {
-    MENU_REQUESTED.swap(false, Ordering::SeqCst)
+fn take_menu() -> Option<&'static str> {
+    MENU_REQUESTED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
 }
-fn manage_panel(a: &App) {
-    MENU_REQUESTED.store(true, Ordering::SeqCst);
+fn manage_panel(a: &App, page: &'static str) {
+    *MENU_REQUESTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(page);
     let a = a.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = expand(&a);
+        let _ = expand(&a, None);
     });
 }
 #[tauri::command]
@@ -298,9 +309,9 @@ async fn window_action(
 ) -> Result<(), String> {
     let run = || -> Result<()> {
         match action.as_str() {
-            "toggle" => toggle(&app),
+            "toggle" => toggle(&app, window.label() == "main"),
             "hide" => collapse(&app)?,
-            "menu" => manage_panel(&app),
+            "menu" => manage_panel(&app, "overview"),
             "drag" => window.start_dragging()?,
             "quit" => app.exit(0),
             "dock" => {
@@ -346,7 +357,7 @@ fn main() {
             }
             let a = app.clone();
             tauri::async_runtime::spawn(async move {
-                let _ = expand(&a);
+                let _ = expand(&a, foreground::Target::current());
             });
         }))
         .plugin(
@@ -361,7 +372,7 @@ fn main() {
                         if shortcut.key == tauri_plugin_global_shortcut::Code::KeyM {
                             let _ = speech::speech_action(app.clone(), "stop");
                         } else {
-                            toggle(app)
+                            toggle(app, false)
                         }
                     }
                 })
@@ -388,6 +399,8 @@ fn main() {
                 app.handle().exit(0);
                 return Ok(());
             }
+            let orb = app.get_webview_window("main").context("小球不可用")?;
+            foreground::watch_orb(orb.hwnd()?.0)?;
             let settings = preferences::load(app.handle())?;
             tauri::async_runtime::spawn_blocking(codex::office::prepare);
             let lang = settings.locale.clone();
@@ -414,11 +427,16 @@ fn main() {
             let end =
                 MenuItem::with_id(app, "end", "结束语音    Ctrl+Shift+M", true, None::<&str>)?;
             let reset = MenuItem::with_id(app, "dock", "回到屏幕右下角", true, None::<&str>)?;
+            let cleanup = MenuItem::with_id(app, "cleanup", "清理历史对话", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出 Luna", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &manage, &mic, &demo, &end, &reset, &quit])?;
+            let menu = Menu::with_items(
+                app,
+                &[&open, &manage, &cleanup, &mic, &demo, &end, &reset, &quit],
+            )?;
             app.manage(TrayLabels(vec![
                 (open, "展开 / 收起    Ctrl+Shift+Space"),
                 (manage, "对话、任务与设置"),
+                (cleanup, "清理历史对话"),
                 (demo, "预览语音对话"),
                 (end, "结束语音    Ctrl+Shift+M"),
                 (reset, "回到屏幕右下角"),
@@ -429,8 +447,9 @@ fn main() {
                 .tooltip("Luna 桌面助理")
                 .menu(&menu)
                 .on_menu_event(|app, e| match e.id.as_ref() {
-                    "toggle" => toggle(app),
-                    "manage" => manage_panel(app),
+                    "toggle" => toggle(app, false),
+                    "manage" => manage_panel(app, "overview"),
+                    "cleanup" => manage_panel(app, "cleanup"),
                     "mic" => {
                         let action = if speech::enabled(app) {
                             "disable"

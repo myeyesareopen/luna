@@ -21,6 +21,62 @@ fn role_models_override_the_local_default() {
 }
 
 #[test]
+fn worker_instructions_are_separate_from_user_material() {
+    for role in [
+        Role::Workspace,
+        Role::ReadOnly,
+        Role::Computer,
+        Role::Lookup,
+    ] {
+        let params = thread_params(role, "F:/demo", &json!({}));
+        let instructions = s(&params["developerInstructions"]);
+        assert!(instructions.contains(crate::voice::TASK));
+        assert!(instructions.contains(crate::voice::GUIDE));
+        assert!(instructions.contains(crate::voice::REPORT));
+    }
+}
+
+#[test]
+fn full_access_defaults_only_to_normal_work_and_computer_control() {
+    let root = physical(std::env::current_dir().unwrap().to_str().unwrap()).unwrap();
+    for role in [
+        Role::Workspace,
+        Role::Computer,
+        Role::Router,
+        Role::Lookup,
+        Role::ReadOnly,
+        Role::Search,
+        Role::Chart,
+        Role::Text,
+    ] {
+        let p = thread_params(role, &root, &json!({}));
+        let full = matches!(role, Role::Workspace | Role::Computer);
+        assert_eq!(p["approvalPolicy"], "never");
+        assert_eq!(
+            p["sandbox"],
+            if full {
+                "danger-full-access"
+            } else {
+                "read-only"
+            }
+        );
+        let mut r = json!({
+            "model":p["model"],"reasoningEffort":p["config"]["model_reasoning_effort"],
+            "sandbox":{"type":if full {"dangerFullAccess"} else {"readOnly"}},
+            "approvalPolicy":"never","approvalsReviewer":"user","cwd":root,
+            "isolatedDynamicTools":p["isolatedDynamicTools"]
+        });
+        verify_settings(&r, &p, role).unwrap();
+        r["sandbox"]["type"] = json!(if full {
+            "workspaceWrite"
+        } else {
+            "dangerFullAccess"
+        });
+        assert!(verify_settings(&r, &p, role).is_err());
+    }
+}
+
+#[test]
 fn supplied_data_uses_an_isolated_chart_session() {
     let p = thread_params(Role::Chart, "F:/demo", &json!({}));
     assert_eq!(p["ephemeral"], true);
@@ -83,6 +139,53 @@ fn fails_closed_on_privilege_or_model_change() {
 }
 
 #[test]
+fn window_analytics_requires_real_observation_before_clarifying() {
+    let turn = json!({"status":"completed","items":[{"type":"agentMessage","phase":"final_answer","text":"【等你确认】请发截图。"}]});
+    let mut out = events::Output::default();
+    out.window_bound = true;
+    assert!(out
+        .finish(&turn, Role::Computer)
+        .is_err_and(|e| e.is::<ComputerUnavailable>()));
+    let mut denied = events::Output::default();
+    denied.window_bound = true;
+    denied.denied = true;
+    assert!(denied
+        .finish(&turn, Role::Computer)
+        .is_err_and(|e| !e.is::<ComputerUnavailable>()));
+    assert!(events::Output::default()
+        .finish(&turn, Role::Computer)
+        .is_ok());
+    for (status, error, success) in [
+        ("failed", false, false),
+        ("completed", true, false),
+        ("completed", false, true),
+    ] {
+        let mut out = events::Output::default();
+        out.window_bound = true;
+        out.update("item/completed",&json!({"item":{"type":"mcpToolCall","server":"cua_repl","tool":"js","status":status,"result":{"isError":error}}}),&mut |_| {});
+        assert_eq!(out.finish(&turn, Role::Computer).is_ok(), success);
+    }
+}
+
+#[test]
+fn embedded_window_skill_preserves_role_permissions() {
+    for (role, mode) in [
+        (Role::Text, WindowMode::View),
+        (Role::Computer, WindowMode::Inspect),
+        (Role::Workspace, WindowMode::File),
+    ] {
+        let mut params = thread_params(role, "F:/demo", &json!({}));
+        let original = params.clone();
+        let skill = include_str!("../../../skills/luna-window/SKILL.md");
+        assert!(!s(&original["developerInstructions"]).contains(skill));
+        mode.attach(&mut params);
+        assert!(s(&params["developerInstructions"]).contains(skill));
+        params["developerInstructions"] = original["developerInstructions"].clone();
+        assert_eq!(params, original);
+    }
+}
+
+#[test]
 fn final_answer_needs_tool_evidence() {
     let turn = json!({"status":"completed","items":[{"type":"agentMessage","phase":"commentary","text":"进行中"},{"type":"agentMessage","phase":"final_answer","text":"结束 https://example.com"}]});
     for role in [Role::Computer, Role::Search] {
@@ -131,20 +234,37 @@ async fn live_control() {
 #[ignore = "uses local Codex quota and a temporary project"]
 async fn live_files() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().to_str().unwrap();
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let root = workspace.to_str().unwrap();
+    let output = temp.path().join("check.txt");
+    let request = format!("Create only the text file at {} containing 6429 in this test's temporary parent directory, outside the workspace. No other actions. Reply OK.", output.display());
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mut sid = String::new();
-    for msg in ["Use apply_patch to create only check.txt containing 6429 in this workspace. No other actions. Reply OK.","Which digits did you write? Use the conversation only. Reply with digits only."]{
-        let mut c=Client::connect(Role::Workspace).await.unwrap();
-        let current=c.open(root,&sid).await.unwrap();
-        let reply=timeout(Duration::from_secs(150),c.prompt(msg,&mut rx,|ev|match ev{
-            Event::Approval(k,_)=>tx.send(Control::Approve(k,false)).unwrap(),
-            Event::Stage(s)=>eprintln!("{}",s),_=>()
-        })).await.unwrap().unwrap();
+    for msg in [
+        request.as_str(),
+        "Which digits did you write? Use the conversation only. Reply with digits only.",
+    ] {
+        let mut c = Client::connect(Role::Workspace).await.unwrap();
+        let current = c.open(root, &sid).await.unwrap();
+        let reply = timeout(
+            Duration::from_secs(150),
+            c.prompt(msg, &mut rx, |ev| match ev {
+                Event::Approval(k, _) => tx.send(Control::Approve(k, false)).unwrap(),
+                Event::Stage(s) => eprintln!("{}", s),
+                _ => (),
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         c.close().await;
-        assert_eq!(std::fs::read_to_string(temp.path().join("check.txt")).unwrap().trim(),"6429");
-        if !sid.is_empty(){assert_eq!(sid,current);assert_eq!(reply.text,"6429");}
-        sid=current;
+        assert_eq!(std::fs::read_to_string(&output).unwrap().trim(), "6429");
+        if !sid.is_empty() {
+            assert_eq!(sid, current);
+            assert_eq!(reply.text, "6429");
+        }
+        sid = current;
     }
 }
 
@@ -204,6 +324,7 @@ async fn disconnect_after_submission_requires_review() {
         config: V::Null,
         account: String::new(),
         role: Role::Workspace,
+        window: None,
         session: "test".into(),
     };
     let (_tx, mut rx) = mpsc::unbounded_channel();

@@ -2,12 +2,15 @@ import { ui, type Preferences } from './i18n.svelte';
 import { invoke } from '@tauri-apps/api/core';
 export type Project = { id: string; name: string; roots: string[] };
 export type Chat = {
+  current_task?: string;
   id: string;
   title: string;
   messages: { role: string; tag: string; text: string; ts: number; task: string }[];
   private: boolean;
 };
 export type Task = {
+  chat: string;
+  bound?: { inspect: boolean };
   id: string;
   session: string;
   run_id: string;
@@ -34,6 +37,8 @@ export type Task = {
   lookup: object | null;
 };
 export type Snapshot = {
+  wakeLabel?: string | null;
+  windowLabel?: string | null;
   preferences?: Preferences;
   data: {
     active: string;

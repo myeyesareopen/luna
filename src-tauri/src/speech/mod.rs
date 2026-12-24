@@ -8,6 +8,7 @@ pub use stage::home as orb_home;
 
 use crate::{
     engine::{self, Feedback},
+    foreground::Target,
     store,
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -164,6 +165,7 @@ fn worker(app: App) {
             generation: service.generation.load(SeqCst),
             preview: service.preview.swap(false, SeqCst),
             origin: None,
+            target: None,
             chat: String::new(),
         };
         if !session.preview && !enabled(&app) {
@@ -209,6 +211,7 @@ struct Session<'a> {
     generation: u64,
     preview: bool,
     origin: Option<stage::Origin>,
+    target: Option<Target>,
     chat: String,
 }
 
@@ -242,6 +245,9 @@ impl Session<'_> {
     }
 
     fn enter(&mut self) -> Result<()> {
+        if !self.preview {
+            self.target = Target::current();
+        }
         self.chat = engine::current_chat(self.app);
         self.origin = Some(stage::enter(self.app)?);
         self.status("listening", "正在听");
@@ -372,7 +378,7 @@ impl Session<'_> {
         if !self.valid() || self.preview || !enabled(self.app) {
             return Ok(None);
         }
-        let rx = engine::submit(self.app.clone(), v, Some(&self.chat))?;
+        let rx = engine::submit(self.app.clone(), v, Some((&self.chat, self.target.clone())))?;
         let start = Instant::now();
         let mut job: Option<String> = None;
         while self.valid() && self.chat == engine::current_chat(self.app) {
@@ -539,6 +545,18 @@ fn spoken(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_commands_work_after_wake_or_during_follow_up() {
+        for (utterance, first) in [
+            ("露娜，帮我看看这个。", true),
+            ("翻译当前窗口的英文", false),
+        ] {
+            let text = transcript(utterance, first).unwrap();
+            let decision = crate::router::focus_decision(&json!({"message":text})).unwrap();
+            assert!(crate::router::uses_foreground(&text, &decision));
+        }
+    }
 
     #[test]
     fn wake_confirmation_and_follow_up() {

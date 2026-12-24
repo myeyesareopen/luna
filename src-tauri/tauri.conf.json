@@ -24,6 +24,7 @@
         "skipTaskbar": true,
         "shadow": false,
         "focus": false,
+        "focusable": false,
         "minWidth": 86,
         "minHeight": 86
       }

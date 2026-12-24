@@ -104,6 +104,7 @@ impl Approval {
 
 #[derive(Default)]
 pub(super) struct Output {
+    pub window_bound: bool,
     text: String,
     searched: bool,
     operated: bool,
@@ -191,7 +192,7 @@ impl Output {
                 clip(s(&turn["error"]["message"]), 500)
             ),
         }
-        if self.text.is_empty() {
+        if self.text.is_empty() || self.window_bound && role == Role::Computer && !self.operated {
             if let Some(items) = turn["items"].as_array() {
                 for item in items {
                     self.update("item/completed", &json!({"item":item}), &mut |_| {});
@@ -212,6 +213,10 @@ impl Output {
             );
         }
         if role == Role::Computer {
+            ensure!(
+                !self.window_bound || self.operated,
+                super::ComputerUnavailable::NoObservation
+            );
             ensure!(
                 self.operated || text.starts_with("【等你确认】"),
                 "未收到成功的 Codex 电脑操作记录。{}",

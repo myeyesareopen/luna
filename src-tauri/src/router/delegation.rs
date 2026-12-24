@@ -25,7 +25,7 @@ pub fn candidates<'a>(d: &'a Data, c: &Chat, lock: &str, text: &str) -> Vec<&'a 
         let named = [t.title.as_str(), t.name.as_str(), t.agent.as_str()]
             .iter()
             .any(|v| !v.is_empty() && lower.contains(&v.to_lowercase()));
-        (!named, t.chat != c.id)
+        (t.id != c.current_task, !named, t.chat != c.id)
     });
     list.truncate(20);
     list
@@ -177,6 +177,112 @@ fn same_lookup(a: &Lookup, b: &Lookup) -> bool {
                 }))
 }
 
+// A switch with no further request is a selection, never an instruction to
+// run the previous prompt again. Match only unique, user-visible names.
+pub fn switch_request<'a>(d: &'a Data, c: &Chat, text: &str) -> Option<Result<&'a Task>> {
+    let text = text
+        .trim_end_matches(['。', '！', '!'])
+        .trim_start_matches("请")
+        .trim_start_matches("帮我");
+    let name = ["切换到", "切回", "切到", "回到"]
+        .iter()
+        .find_map(|s| text.strip_prefix(s))?
+        .trim();
+    if c.private || name.contains(['，', ',', '。', '\n']) {
+        return None;
+    }
+    let key = name
+        .trim_start_matches("任务")
+        .trim_end_matches("任务")
+        .trim_matches([' ', '「', '」', '“', '”', '：', ':']);
+    let previous = matches!(name, "上一个任务" | "上个任务" | "之前的任务");
+    let mut matched = d.tasks.iter().filter(|t| {
+        !t.private
+            && !t.legacy
+            && t.chat == c.id
+            && if previous {
+                t.id == c.previous_task
+            } else {
+                !key.is_empty()
+                    && [&t.title, &t.agent, &t.name, &t.id]
+                        .iter()
+                        .any(|v| v.eq_ignore_ascii_case(key) || v.eq_ignore_ascii_case(name))
+            }
+    });
+    match (matched.next(), matched.next()) {
+        (Some(t), None) => Some(Ok(t)),
+        (None, _) if !name.contains("任务") => None,
+        _ => Some(Err(anyhow::anyhow!(
+            "没有唯一匹配的任务，请在任务详情中选择“设为当前任务”。"
+        ))),
+    }
+}
+
+pub fn separate_work(text: &str) -> bool {
+    any(
+        text,
+        &[
+            "另起任务",
+            "新开任务",
+            "新建任务",
+            "新任务",
+            "另一个任务",
+            "换个任务",
+            "新子代理",
+            "换个子代理",
+            "不要继续",
+            "重新开始",
+            "另一个窗口",
+            "换个窗口",
+            "新需求",
+        ],
+    ) && !any(
+        text,
+        &["不要新", "不用新", "别新", "不要另", "不用另", "别另"],
+    )
+}
+
+// Resolve before progress lookups or recency heuristics. Neither the order
+// of the task list nor an unrelated background reply is a selection.
+pub fn keep_current(d: &Data, c: &Chat, request: &V, decision: &mut V) -> bool {
+    let Some(t) = d.selected_task(c) else {
+        return false;
+    };
+    let action = s(&decision["action"]);
+    let text = s(&request["text"]);
+    let lock = s(&request["project"]);
+    let root = s(&request["root"]);
+    if !s(&request["mode"]).is_empty()
+        || separate_work(text)
+        || window_requested(text, decision)
+        || !lock.is_empty() && (lock != t.project || !root.is_empty() && root != t.root)
+        || !s(&decision["project"]).is_empty() && decision["project"] != t.project
+        || decision["relation"] == "new"
+        || decision["relation"] == "switch"
+        || !matches!(action, "task" | "computer" | "continue" | "lookup")
+        || action == "lookup" && (t.lookup.is_some() || decision["relation"] != "followup")
+        || (action == "computer" || decision["computerTask"] == true) && !t.computer
+        || t.lookup.is_some() && decision["write"] == true
+        || decision["foreground"] == true && t.bound.is_none()
+    {
+        return false;
+    }
+    decision["action"] = json!("continue");
+    decision["task"] = json!(t.id);
+    decision["foreground"] = json!(false);
+    decision["reply"] = json!("我接着处理。");
+    // The existing worker already has its own context. Don't attach a late
+    // reply from another task unless the user specifically referenced it.
+    if !handoff::uses_last_answer(c, decision, text)
+        || c.messages
+            .last()
+            .is_some_and(|m| !m.task.is_empty() && m.task != t.id)
+    {
+        decision["sourceIds"] = json!([]);
+    }
+    true
+}
+
 /// Resolve only data provided in the current routing snapshot. Distinct work,
 /// project switches and a request for a separate window all outrank recency.
 pub fn route_followup(
@@ -193,22 +299,7 @@ pub fn route_followup(
     if c.private || action == "new_project" || !matches!(s(&request["mode"]), "" | "window") {
         return;
     }
-    let fresh = window
-        || any(
-            text,
-            &[
-                "另起任务",
-                "新开任务",
-                "新建任务",
-                "新任务",
-                "另一个任务",
-                "换个任务",
-                "新子代理",
-                "换个子代理",
-                "不要继续",
-                "重新开始",
-            ],
-        );
+    let fresh = window || separate_work(text) || decision["relation"] == "new";
     if fresh {
         if action == "continue"
             || window && !matches!(action.as_str(), "lookup" | "computer" | "task")
@@ -226,6 +317,26 @@ pub fn route_followup(
         action.as_str(),
         "continue" | "task" | "computer" | "lookup" | "chat"
     ) {
+        return;
+    }
+    // Search/chart replies have no task thread. "刚才的分析" must not
+    // accidentally resume an older job just because it has a task id.
+    if lookup.is_none()
+        && matches!(action.as_str(), "task" | "computer" | "continue")
+        && c.messages
+            .last()
+            .is_some_and(|m| m.task.is_empty() && matches!(m.tag.as_str(), "已联网" | "图表"))
+        && handoff::uses_last_answer(c, decision, text)
+        && (action != "continue" || s(&decision["task"]).is_empty())
+    {
+        if action == "continue" {
+            decision["action"] = json!(if decision["computerTask"] == true {
+                "computer"
+            } else {
+                "task"
+            });
+        }
+        decision["task"] = json!("");
         return;
     }
     let lock = s(&request["project"]);
@@ -384,6 +495,118 @@ mod tests {
     }
 
     #[test]
+    fn late_replies_and_wrong_router_ids_do_not_steal_the_selection() {
+        let mut d = example();
+        let id = d.active.clone();
+        d.tasks.insert(
+            0,
+            Task {
+                id: "bbb".into(),
+                chat: id.clone(),
+                title: "写周报".into(),
+                name: "运营".into(),
+                session: "other".into(),
+                status: "done".into(),
+                ..Default::default()
+            },
+        );
+        d.select_task(&id, "bbb");
+        d.select_task(&id, "aaa");
+        d.report(&id, "周报完成", "bbb", "运营");
+        let c = &d.chats[0];
+        let ctx = context(&d, c, &[], "", "继续");
+        assert_eq!(ctx["currentTaskId"], "aaa");
+        assert_eq!(ctx["tasks"][0]["id"], "aaa");
+        assert_eq!(local_decision(&ctx).unwrap()["task"], "aaa");
+        for action in ["task", "continue"] {
+            let mut answer = json!({"action":action,"task":"bbb","sourceIds":[2]});
+            assert!(keep_current(
+                &d,
+                c,
+                &json!({"text":"主要是价格那一列"}),
+                &mut answer
+            ));
+            assert_eq!(answer["task"], "aaa");
+            assert_eq!(answer["sourceIds"], json!([]));
+        }
+        assert_eq!(
+            switch_request(&d, c, "切回上一个任务").unwrap().unwrap().id,
+            "bbb"
+        );
+        assert_eq!(
+            switch_request(&d, c, "切换到写周报任务")
+                .unwrap()
+                .unwrap()
+                .id,
+            "bbb"
+        );
+        assert!(switch_request(&d, c, "切换到未知任务").unwrap().is_err());
+        assert!(switch_request(&d, c, "切换到网页").is_none());
+        assert!(!keep_current(
+            &d,
+            c,
+            &json!({"text":"帮我写一封邮件"}),
+            &mut json!({"action":"task","relation":"new"})
+        ));
+        assert!(!keep_current(
+            &d,
+            c,
+            &json!({"text":"新任务，做一份周报"}),
+            &mut json!({"action":"continue"})
+        ));
+        assert!(!keep_current(
+            &d,
+            c,
+            &json!({"text":"继续","project":"x"}),
+            &mut json!({"action":"continue"})
+        ));
+        assert!(!keep_current(
+            &d,
+            c,
+            &json!({"text":"切换到运营并更新周报"}),
+            &mut json!({"action":"continue","relation":"switch","task":"bbb"})
+        ));
+    }
+
+    #[tokio::test]
+    #[ignore = "routes synthetic tasks via the local Codex account, does not execute them"]
+    async fn live_pinned_task_routing() {
+        let mut d = example();
+        let id = d.active.clone();
+        d.tasks.push(Task {
+            id: "bbb".into(),
+            chat: id.clone(),
+            title: "写周报".into(),
+            name: "运营".into(),
+            session: "other".into(),
+            status: "done".into(),
+            ..Default::default()
+        });
+        d.select_task(&id, "aaa");
+        d.msg(&id, "user", "帮我修复账本价格显示问题", "", "");
+        d.report(&id, "价格已修复。", "aaa", "账本");
+        d.report(&id, "周报已完成。", "bbb", "运营");
+        let c = &d.chats[0];
+        let (_tx, mut rx) = mpsc::unbounded_channel();
+        for (text, follow) in [
+            ("小数点后保留两位就行", true),
+            ("这个还漏了负数", true),
+            ("帮我写一篇关于春天的短文", false),
+        ] {
+            let ctx = context(&d, c, &[], "", text);
+            let mut choice = decide(None, &ctx, &mut rx).await.unwrap();
+            assert_eq!(
+                keep_current(&d, c, &json!({"text":text}), &mut choice),
+                follow,
+                "{text} {choice}"
+            );
+            if follow {
+                assert_eq!(choice["task"], "aaa");
+            }
+        }
+    }
+
+    #[test]
     fn related_work_recovers_the_target_even_if_the_model_omits_it() {
         let d = example();
         for action in ["task", "continue"] {
@@ -401,6 +624,23 @@ mod tests {
             json!({"action":"task","task":""}),
         );
         assert_eq!(r["action"], "task");
+    }
+
+    #[test]
+    fn recent_search_does_not_resume_a_stale_task() {
+        let mut d = example();
+        let id = d.active.clone();
+        d.msg(&id, "user", "分析四类资产", "", "");
+        d.report(&id, "四类资产对比", "", "已联网");
+        for action in ["task", "continue"] {
+            let r = resolve(
+                &d,
+                json!({"text":"把刚才的分析做成一份PPT"}),
+                json!({"action":action,"task":"","sourceIds":[2,3]}),
+            );
+            assert_eq!(r["action"], "task");
+            assert_eq!(r["task"], "");
+        }
     }
 
     #[test]
