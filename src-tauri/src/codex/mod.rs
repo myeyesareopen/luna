@@ -2,7 +2,7 @@
 mod events;
 mod launcher;
 mod transport;
-use crate::store::{home, s, Task, ROUTE_EFFORT, WORK_EFFORT};
+use crate::store::{home, s, Task};
 use anyhow::{ensure, Context, Result};
 pub use launcher::{login, physical};
 use serde_json::{json, Value as V};
@@ -37,6 +37,13 @@ pub struct Reply {
     pub stopped: bool,
 }
 
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct ModelConfig {
+    label: &'static str,
+    pub model: &'static str,
+    pub effort: &'static str,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Router,
@@ -45,9 +52,26 @@ pub enum Role {
     Lookup,
     Search,
     Chart,
+    Text,
     Computer,
 }
 impl Role {
+    pub fn model_config(self) -> ModelConfig {
+        let (label, model, effort) = match self {
+            Self::Router => ("路由", "gpt-6-luna", "low"),
+            Self::Search => ("联网搜索", "gpt-6-luna", "xhigh"),
+            Self::Computer => ("电脑操控", "gpt-6.1-terra", "high"),
+            Self::Workspace | Self::ReadOnly | Self::Lookup | Self::Chart | Self::Text => {
+                ("其他任务", "gpt-6.2-sol", "xhigh")
+            }
+        };
+        ModelConfig {
+            label,
+            model,
+            effort,
+        }
+    }
+
     pub fn for_task(t: &Task) -> Self {
         if t.lookup.is_some() {
             Self::Lookup
@@ -67,24 +91,18 @@ impl Role {
             Self::Lookup => "lookup",
             Self::Search => "search",
             Self::Chart => "chart",
+            Self::Text => "text",
             Self::Computer => "computer",
         }
     }
     fn ephemeral(self) -> bool {
         matches!(
             self,
-            Self::Router | Self::Lookup | Self::Search | Self::Chart
+            Self::Router | Self::Lookup | Self::Search | Self::Chart | Self::Text
         )
     }
     fn interactive(self) -> bool {
         matches!(self, Self::Workspace | Self::Computer)
-    }
-    fn effort(self) -> &'static str {
-        if self == Self::Router {
-            ROUTE_EFFORT
-        } else {
-            WORK_EFFORT
-        }
     }
 }
 
@@ -92,14 +110,14 @@ pub struct Client {
     wire: Transport,
     role: Role,
     session: String,
-    pub model: String,
     pub account: String,
     config: V,
 }
 
-fn thread_params(role: Role, root: &str, model: &str, config: &V) -> V {
+fn thread_params(role: Role, root: &str, config: &V) -> V {
+    let profile = role.model_config();
     let mut overrides = json!({
-        "model_reasoning_effort":role.effort(),
+        "model_reasoning_effort":profile.effort,
         "features.shell_tool": matches!(role,Role::Workspace|Role::ReadOnly),
         "features.apps":false, "features.plugins":role==Role::Computer,
         "features.multi_agent":false,
@@ -124,7 +142,7 @@ fn thread_params(role: Role, root: &str, model: &str, config: &V) -> V {
             }
         }
     }
-    let mut p = json!({"model":model,"cwd":root,
+    let mut p = json!({"model":profile.model,"cwd":root,
         "approvalPolicy":if role.interactive() {"on-request"} else {"never"},
         "approvalsReviewer":"user",
         "sandbox":if role==Role::Workspace {"workspace-write"} else {"read-only"},
@@ -134,7 +152,7 @@ fn thread_params(role: Role, root: &str, model: &str, config: &V) -> V {
     if role.ephemeral() {
         p["ephemeral"] = json!(true);
     }
-    if matches!(role, Role::Router | Role::Lookup | Role::Chart) {
+    if matches!(role, Role::Router | Role::Lookup | Role::Chart | Role::Text) {
         p["baseInstructions"] = json!(
             "You are Luna. Use only the supplied text. You cannot call tools or perform actions."
         );
@@ -150,7 +168,7 @@ fn thread_params(role: Role, root: &str, model: &str, config: &V) -> V {
     }
     // Embed the skill so it also works in ephemeral, no-filesystem threads
     // without modifying the user's global Codex installation or skill catalog.
-    if !matches!(role, Role::Router | Role::Computer) {
+    if !matches!(role, Role::Router | Role::Computer | Role::Text) {
         const CHARTS: &str = include_str!("../../../skills/luna-charts/SKILL.md");
         p["developerInstructions"] = json!(format!("{}\n{CHARTS}", s(&p["developerInstructions"])));
     }
@@ -158,9 +176,12 @@ fn thread_params(role: Role, root: &str, model: &str, config: &V) -> V {
 }
 
 fn verify_settings(r: &V, p: &V, role: Role) -> Result<()> {
+    let profile = role.model_config();
     ensure!(
-        r["model"] == p["model"] && r["reasoningEffort"] == role.effort(),
-        "Codex 模型或推理档位与请求不匹配"
+        r["model"] == profile.model && r["reasoningEffort"] == profile.effort,
+        "Codex 未使用要求的模型和推理档位（{} · {}），未派工",
+        profile.model,
+        profile.effort
     );
     ensure!(
         physical(s(&r["cwd"]))?.eq_ignore_ascii_case(s(&p["cwd"])),
@@ -207,18 +228,6 @@ impl Client {
         let account = uuid::Uuid::from_slice(&digest[..16])?.simple().to_string();
         let cfg = wire.call("config/read", json!({})).await?;
         let config = &cfg["config"];
-        let mut model = s(&config["model"]).to_owned();
-        if model.is_empty() {
-            let list = wire.call("model/list", json!({"limit":100})).await?;
-            let default = list["data"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|item| item["isDefault"] == true)
-                .context("没有可用的 Codex 默认模型")?;
-            model = s(&default["model"]).to_owned();
-        }
-        ensure!(!model.is_empty(), "请在本机 Codex 中选择可用的 GPT 模型");
         // Keep only names used to scope tool availability.
         let mut names = json!({});
         for section in ["plugins", "mcp_servers"] {
@@ -232,7 +241,6 @@ impl Client {
             wire,
             role,
             session: String::new(),
-            model,
             account,
             config: names,
         })
@@ -310,7 +318,7 @@ impl Client {
         } else {
             physical(root)?
         };
-        let mut p = thread_params(self.role, &cwd, &self.model, &self.config);
+        let mut p = thread_params(self.role, &cwd, &self.config);
         let method = if session.is_empty() {
             "thread/start"
         } else {
@@ -358,7 +366,8 @@ impl Client {
                 ..Default::default()
             });
         }
-        let input = json!({"threadId":self.session,"input":[{"type":"text","text":text}],"model":self.model,"effort":self.role.effort()});
+        let profile = self.role.model_config();
+        let input = json!({"threadId":self.session,"input":[{"type":"text","text":text}],"model":profile.model,"effort":profile.effort});
         let response = self
             .wire
             .call("turn/start", input)
@@ -454,7 +463,10 @@ pub async fn transient(
     notify: impl FnMut(Event),
 ) -> Result<Reply> {
     let mut c = match client {
-        Some(client) => client,
+        Some(client) => {
+            ensure!(client.role == role, "预热会话与请求的角色不一致");
+            client
+        }
         None => {
             let mut c = Client::connect(role).await?;
             c.open("", "").await?;

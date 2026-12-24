@@ -7,8 +7,6 @@ use std::{
     time::SystemTime,
 };
 use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
-pub const ROUTE_EFFORT: &str = "low";
-pub const WORK_EFFORT: &str = "xhigh";
 
 pub fn s(v: &serde_json::Value) -> &str {
     v.as_str().unwrap_or_default()

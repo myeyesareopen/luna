@@ -6,7 +6,9 @@
       "webviewInstallMode": { "type": "offlineInstaller" },
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["SimpChinese", "English"],
+        "languages": ["English", "SimpChinese", "Japanese", "Korean", "French", "German", "Spanish", "PortugueseBR"],
+        "displayLanguageSelector": true,
+        "installerHooks": "installer/options.nsh",
         "compression": "zlib"
       }
     }

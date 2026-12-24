@@ -2,8 +2,27 @@ use super::*;
 use tokio::{sync::mpsc, time::timeout};
 
 #[test]
+fn role_models_override_the_local_default() {
+    let defaults = json!({"model":"gpt-6.3-astra","model_reasoning_effort":"medium"});
+    for (role, model, effort) in [
+        (Role::Router, "gpt-6-luna", "low"),
+        (Role::Search, "gpt-6-luna", "xhigh"),
+        (Role::Computer, "gpt-6.1-terra", "high"),
+        (Role::Workspace, "gpt-6.2-sol", "xhigh"),
+        (Role::ReadOnly, "gpt-6.2-sol", "xhigh"),
+        (Role::Lookup, "gpt-6.2-sol", "xhigh"),
+        (Role::Chart, "gpt-6.2-sol", "xhigh"),
+        (Role::Text, "gpt-6.2-sol", "xhigh"),
+    ] {
+        let p = thread_params(role, "F:/demo", &defaults);
+        assert_eq!(p["model"], model);
+        assert_eq!(p["config"]["model_reasoning_effort"], effort);
+    }
+}
+
+#[test]
 fn supplied_data_uses_an_isolated_chart_session() {
-    let p = thread_params(Role::Chart, "F:/demo", "gpt-test", &json!({}));
+    let p = thread_params(Role::Chart, "F:/demo", &json!({}));
     assert_eq!(p["ephemeral"], true);
     assert_eq!(p["isolatedDynamicTools"], true);
     assert_eq!(p["config"]["features.shell_tool"], false);
@@ -23,6 +42,7 @@ fn approval_is_scoped_to_action_and_role() {
         Role::Computer,
         Role::Search,
         Role::Chart,
+        Role::Text,
     ] {
         let a = events::Approval::from_frame(&frame, role, &Default::default()).unwrap();
         assert_eq!(a.allowed(), role == Role::Workspace);
@@ -49,12 +69,15 @@ fn approval_is_scoped_to_action_and_role() {
 #[test]
 fn fails_closed_on_privilege_or_model_change() {
     let root = physical(std::env::current_dir().unwrap().to_str().unwrap()).unwrap();
-    let p = thread_params(Role::ReadOnly, &root, "gpt-test", &json!({}));
-    let mut r = json!({"model":"gpt-test","reasoningEffort":"xhigh","sandbox":{"type":"readOnly"},"approvalPolicy":"never","cwd":root});
+    let p = thread_params(Role::ReadOnly, &root, &json!({}));
+    let mut r = json!({"model":"gpt-6.2-sol","reasoningEffort":"xhigh","sandbox":{"type":"readOnly"},"approvalPolicy":"never","cwd":root});
     verify_settings(&r, &p, Role::ReadOnly).unwrap();
     r["sandbox"]["type"] = json!("dangerFullAccess");
     assert!(verify_settings(&r, &p, Role::ReadOnly).is_err());
     r["sandbox"]["type"] = json!("readOnly");
+    r["reasoningEffort"] = json!("high");
+    assert!(verify_settings(&r, &p, Role::ReadOnly).is_err());
+    r["reasoningEffort"] = json!("xhigh");
     r["model"] = json!("other");
     assert!(verify_settings(&r, &p, Role::ReadOnly).is_err());
 }
@@ -86,11 +109,11 @@ async fn live_control() {
         Role::ReadOnly,
         Role::Search,
         Role::Chart,
+        Role::Text,
         Role::Computer,
         Role::Workspace,
     ] {
         let mut c = Client::connect(role).await.unwrap();
-        eprintln!("{} {}", role.name(), c.model);
         if role == Role::Lookup {
             c.catalog(false).await.unwrap();
         }
@@ -98,6 +121,8 @@ async fn live_control() {
         let root = temp.path().to_str().unwrap();
         let sid = c.open(root, "").await.unwrap();
         assert!(!sid.is_empty());
+        let config = role.model_config();
+        eprintln!("{} {} {}", role.name(), config.model, config.effort);
         c.close().await;
     }
 }
@@ -178,7 +203,6 @@ async fn disconnect_after_submission_requires_review() {
         wire: Transport::from_child(child).unwrap(),
         config: V::Null,
         account: String::new(),
-        model: "test".into(),
         role: Role::Workspace,
         session: "test".into(),
     };

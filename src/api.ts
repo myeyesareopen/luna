@@ -48,7 +48,7 @@ export type Snapshot = {
   profile: string | null;
   connecting: boolean;
   error: string;
-  models: string[];
+  models: { label: string; model: string; effort: string }[];
   cliVersion: string;
 };
 export const api = <T = unknown>(op: string, args: Record<string, unknown> = {}) =>

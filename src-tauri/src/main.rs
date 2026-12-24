@@ -2,6 +2,7 @@
 mod activity;
 mod codex;
 mod engine;
+mod preferences;
 mod router;
 mod speech;
 mod store;
@@ -68,7 +69,7 @@ fn expand(a: &App) -> Result<()> {
         w
     } else {
         WebviewWindowBuilder::new(a, "panel", WebviewUrl::App("index.html".into()))
-            .title("Luna · 对话")
+            .title(preferences::translate(&preferences::current(a).locale, "Luna · 对话"))
             .transparent(true)
             .decorations(false)
             .always_on_top(true)
@@ -308,6 +309,22 @@ async fn window_action(
     };
     run().map_err(|e| e.to_string())
 }
+struct TrayLabels(Vec<(MenuItem<tauri::Wry>, &'static str)>);
+
+fn localize_tray(app: &App, lang: &str) -> Result<()> {
+    for (item, key) in &app.state::<TrayLabels>().0 {
+        item.set_text(preferences::translate(lang, key))?;
+    }
+    app.state::<CheckMenuItem<tauri::Wry>>().set_text(preferences::translate(lang, "本地语音唤醒"))?;
+    if let Some(tray) = app.tray_by_id("luna") {
+        tray.set_tooltip(Some(preferences::translate(lang, "Luna 桌面助理")))?;
+    }
+    if let Some(panel) = app.get_webview_window("panel") {
+        panel.set_title(preferences::translate(lang, "Luna · 对话"))?;
+    }
+    Ok(())
+}
+
 fn main() {
     let _ = std::fs::create_dir_all(store::home());
     tauri::Builder::default()
@@ -366,6 +383,9 @@ fn main() {
                 app.handle().exit(0);
                 return Ok(());
             }
+            let settings = preferences::load(app.handle())?;
+            let lang = settings.locale.clone();
+            app.manage(preferences::Shared::new(settings));
             let open = MenuItem::with_id(
                 app,
                 "toggle",
@@ -390,7 +410,15 @@ fn main() {
             let reset = MenuItem::with_id(app, "dock", "回到屏幕右下角", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出 Luna", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &manage, &mic, &demo, &end, &reset, &quit])?;
-            TrayIconBuilder::new()
+            app.manage(TrayLabels(vec![
+                (open, "展开 / 收起    Ctrl+Shift+Space"),
+                (manage, "对话、任务与设置"),
+                (demo, "预览语音对话"),
+                (end, "结束语音    Ctrl+Shift+M"),
+                (reset, "回到屏幕右下角"),
+                (quit, "退出 Luna"),
+            ]));
+            TrayIconBuilder::with_id("luna")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("Luna 桌面助理")
                 .menu(&menu)
@@ -419,6 +447,7 @@ fn main() {
                     _ => {}
                 })
                 .build(app)?;
+            localize_tray(app.handle(), &lang)?;
             let _ = app.global_shortcut().register("Ctrl+Shift+Space");
             dock(app.handle(), false)?;
             if std::env::args_os().any(|arg| arg == VOICE_PREVIEW) {

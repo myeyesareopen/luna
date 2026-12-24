@@ -844,7 +844,11 @@
             {snap.connecting ? '正在连接…' : snap.models.length ? '已连接本机 Codex 账号' : '未连接'}
           </p>
           {#if snap.models.length}
-            <p class="small">{snap.models[0]} · 路由 low · 工作 xhigh</p>
+            <div class="small">
+              {#each snap.models as profile}
+                <div>{profile.label} · {profile.model} · {profile.effort}</div>
+              {/each}
+            </div>
           {/if}
           <p class="small">使用内置 CLI 和本机 Codex 登录状态，无需单独安装或填写密钥。</p>
           {#if !snap.models.length && snap.ready}
