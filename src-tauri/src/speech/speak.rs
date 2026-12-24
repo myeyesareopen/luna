@@ -210,7 +210,7 @@ impl Speaker {
         let (tx, rx) = sync_channel(2);
         // sherpa's FFI converts input with CString::new().unwrap().
         self.0
-            .send((text.replace('\0', " ").replace("DSH", "深度求索助手"), tx))
+            .send((text.replace('\0', " ").replace("Codex", "扣得克斯"), tx))
             .map_err(|_| anyhow::anyhow!("语音服务已退出"))?;
         Ok(rx)
     }
@@ -255,7 +255,7 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(phrasing("我，处理 2 件。", &words).is_none());
-        assert!(phrasing("我，DSH。", &words).is_none());
+        assert!(phrasing("我，Codex。", &words).is_none());
         assert!(phrasing(&"我，处理。".repeat(10), &words).is_none());
         let mut pcm = vec![0.; RATE as usize];
         pcm[5000] = 0.5;
@@ -271,7 +271,7 @@ mod tests {
         assert_eq!(SPEAKER, 18);
         for (text, keyword, min_clips) in [
             ("今天下午可能会下雨，出门记得带伞。", "下雨", 1),
-            ("DSH 还有 2 个任务在运行。完成后我会通知你。", "通知", 2),
+            ("Codex 还有 2 个任务在运行。完成后我会通知你。", "通知", 2),
         ] {
             let start = Instant::now();
             let mut pcm = vec![];

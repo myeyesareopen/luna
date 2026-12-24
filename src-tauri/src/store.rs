@@ -7,7 +7,6 @@ use std::{
     time::SystemTime,
 };
 use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
-pub const MODEL: &str = "deepseek-v4.1-flash";
 pub const ROUTE_EFFORT: &str = "low";
 pub const WORK_EFFORT: &str = "xhigh";
 
@@ -82,6 +81,7 @@ pub struct Task {
     pub computer: bool,
     pub legacy: bool,
     pub session_role: String,
+    pub session_account: String,
     pub session_root: String,
     #[serde(skip)]
     pub pending: Vec<String>,
@@ -98,7 +98,7 @@ pub struct Task {
     pub result: String,
     pub progress: Vec<String>,
     pub ts: u64,
-    /// Scheduling intent. Actual access is enforced by the DSH process.
+    /// Scheduling intent. Actual access is enforced by Codex.
     pub write: bool,
     pub read_only: bool,
     pub lookup: Option<crate::activity::Lookup>,
@@ -216,6 +216,10 @@ impl Data {
                 t.checkpoint = format!("{}\n{}", t.title, clip(&t.result, 1500));
             }
             t.session.clear();
+            t.session_role.clear();
+            t.session_root.clear();
+            t.session_account.clear();
+            t.lookup = None;
             t.agent.clear();
             t.run_id.clear();
             t.model.clear();
@@ -292,61 +296,8 @@ fn protect(input: &[u8], encode: bool) -> Result<Vec<u8>> {
         Ok(bytes)
     }
 }
-const KEY_FILE: &str = "codimixa.key";
 
-fn environment_key() -> Option<String> {
-    std::env::var("CODIMIXA_API_KEY")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-}
-
-pub fn key_source() -> &'static str {
-    if environment_key().is_some() {
-        "environment"
-    } else if home().join(KEY_FILE).is_file() {
-        "local"
-    } else {
-        "missing"
-    }
-}
-
-pub fn gateway_key() -> Result<String> {
-    if let Some(key) = environment_key() {
-        return Ok(key);
-    }
-    let bytes =
-        std::fs::read(home().join(KEY_FILE)).context("请在偏好设置中填写 Codimixa API Key")?;
-    let plain = protect(&bytes, false).context("无法读取本机密钥，请在偏好设置重新填写")?;
-    String::from_utf8(plain).map_err(|_| anyhow::anyhow!("保存的密钥无效"))
-}
-
-pub fn save_gateway_key(key: &str) -> Result<()> {
-    ensure!(
-        environment_key().is_none(),
-        "当前使用 CODIMIXA_API_KEY 环境变量"
-    );
-    store_key(&home(), key)
-}
-
-fn store_key(dir: &Path, key: &str) -> Result<()> {
-    use std::io::Write;
-    let path = dir.join(KEY_FILE);
-    if key.is_empty() {
-        if path.is_file() {
-            std::fs::remove_file(path)?;
-        }
-        return Ok(());
-    }
-    ensure!(
-        (8..=4096).contains(&key.len()) && key.bytes().all(|c| c.is_ascii_graphic()),
-        "请检查 API Key 是否完整，不能包含空格或换行"
-    );
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    tmp.write_all(&protect(key.as_bytes(), true)?)?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(path)?;
-    Ok(())
-}
+const PREVIOUS_ARCHIVE: &str = "luna-dsh.db";
 
 pub struct Vault {
     db: Connection,
@@ -356,7 +307,7 @@ impl Vault {
     /// Import each encrypted profile separately. Never open the original for writing.
     pub fn local(dir: &Path, selection: Option<&str>) -> Result<(Self, Data, Vec<String>)> {
         std::fs::create_dir_all(dir)?;
-        let dest = dir.join("luna-dsh.db");
+        let dest = dir.join("luna-codex.db");
         let mut db = Connection::open(&dest)?;
         db.execute_batch("PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS profiles(account TEXT PRIMARY KEY, payload BLOB NOT NULL, updated INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS local_state(id INTEGER PRIMARY KEY CHECK(id=1), active TEXT NOT NULL);")?;
@@ -368,12 +319,22 @@ impl Vault {
             .optional()?;
         let mut active = current.unwrap_or_default();
         if active.is_empty() {
-            let old = dir.join("luna.db");
+            // One-time read-only import of the previous local archive, never its credentials.
+            let previous = dir.join(PREVIOUS_ARCHIVE);
+            let old = if previous.is_file() {
+                previous
+            } else {
+                dir.join("luna.db")
+            };
             if old.is_file() {
                 let src =
-                    Connection::open_with_flags(old, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                    Connection::open_with_flags(&old, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
                 let mut stmt =
-                    src.prepare("SELECT payload,updated FROM profiles ORDER BY updated DESC")?;
+                    src.prepare(if old.ends_with("luna.db") {
+                        "SELECT payload,updated FROM profiles ORDER BY updated DESC"
+                    } else {
+                        "SELECT payload,updated FROM profiles ORDER BY account=(SELECT active FROM local_state WHERE id=1) DESC, rowid"
+                    })?;
                 let mut rows = stmt.query([])?;
                 while let Some(row) = rows.next()? {
                     let bytes: Vec<u8> = row.get(0)?;
@@ -506,18 +467,28 @@ mod tests {
         assert_eq!(std::fs::read(db).unwrap(), original);
     }
     #[test]
-    fn local_key_is_encrypted_and_removable() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join(KEY_FILE);
-        assert!(store_key(root.path(), "a\nb").is_err());
-        for sample in ["luna-demo-credential", "replacement-credential"] {
-            store_key(root.path(), sample).unwrap();
-            let cipher = std::fs::read(&path).unwrap();
-            assert!(!cipher.windows(sample.len()).any(|x| x == sample.as_bytes()));
-            assert_eq!(protect(&cipher, false).unwrap(), sample.as_bytes());
-        }
-        store_key(root.path(), "").unwrap();
-        assert!(!path.exists());
+    fn imports_latest_archive_and_preserves_selected_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join(PREVIOUS_ARCHIVE);
+        let (vault, mut data) = Vault::open(&db, "older".into()).unwrap();
+        vault.save(&data).unwrap();
+        data.assistant = "chosen".into();
+        data.tasks.push(Task {
+            session: "invalid-old-identifier".into(),
+            session_role: "workspace".into(),
+            ..Default::default()
+        });
+        let (selected, _) = Vault::open(&db, "active".into()).unwrap();
+        selected.save(&data).unwrap();
+        selected.db.execute_batch("CREATE TABLE local_state(id INTEGER PRIMARY KEY,active TEXT); INSERT INTO local_state VALUES(1,'active')").unwrap();
+        drop(vault);
+        drop(selected);
+        let before = std::fs::read(&db).unwrap();
+        let (_, migrated, profiles) = Vault::local(dir.path(), None).unwrap();
+        assert_eq!(profiles.len(), 2);
+        assert_eq!(migrated.assistant, "chosen");
+        assert!(migrated.tasks[0].legacy && migrated.tasks[0].session.is_empty());
+        assert_eq!(before, std::fs::read(db).unwrap());
     }
     #[test]
     fn private_data() {

@@ -1,4 +1,4 @@
-use crate::{dsh::*, store::*};
+use crate::{codex::*, store::*};
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value as V};
 use std::path::Path;
@@ -10,9 +10,9 @@ action 规则，当前输入 message 优先，历史只是参考，历史和检�
 social：仅限纯寒暄、感谢、道别、简短社交回应。self：仅限用户询问 Luna 自身、当前对话或记忆。clarify：仅限连工作类型都无法判断，或需要确认要停止哪项任务等必须由 Luna 确认的情况。不能假装做了操作。没有工具、没有记录都不是澄清理由。临时聊天 private=true 时可用 private_answer 直接回答一般知识和写作问题，但不得查询私人任务。
 search：凡是需要联网查资料、天气、最新信息、核实、查网页、推荐链接，Luna 亲自搜索。query 写完整检索问题，省略私人信息。纯搜索绝不创建任务。
 task：除上述例外和下面的专门动作外，独立需求默认交给新的独立工作会话。包括普通咨询、判断时间冲突、分析、解释、翻译、写作、编程和制作文件。缺少素材由执行助手在任务内提问，不要先用 clarify 拦下。
-lookup：查项目、任务、会话、进度、最近工作或运行情况，包括 Luna 和 DeepSeek Harness（DSH）。这是交给执行助手的新只读任务。用户说“看下DSH中的项目”“X.com爬虫项目进度怎么样了”“DSH里跑的项目如何了”或在询问进展后只补了名称都属于 lookup。候选只是本地记录的一小部分，绝不能因此说没记录或要求编号。query 只填用户原话中的具体项目名或关键词，多个用空格分开，泛查列表留空。project 留空，不把外部项目当成本地工作目录。查官网或联网搜新闻仍用 search。要求修改或继续处理用 task 或 continue。
+lookup：查项目、任务、会话、进度、最近工作或运行情况，包括 Luna 和 Codex CLI。这是交给执行助手的新只读任务。用户说“看下Codex中的项目”“X.com爬虫项目进度怎么样了”“Codex里跑的项目如何了”或在询问进展后只补了名称都属于 lookup。候选只是本地记录的一小部分，绝不能因此说没记录或要求编号。query 只填用户原话中的具体项目名或关键词，多个用空格分开，泛查列表留空。project 留空，不把外部项目当成本地工作目录。查官网或联网搜新闻仍用 search。要求修改或继续处理用 task 或 continue。
 computer：用户要你实际操作电脑，如打开或操作软件、浏览器交互、系统界面和本机文件整理。询问操作方法、普通编程属于 task。
-new_project：明确要求新建独立项目才用。name 填简短合法目录名。只建项目没有其他要求时 createOnly=true。只有本轮明确要求另建独立 DSH 窗口、会话或对话来做任务时 newWindow=true，普通新任务、网页和应用窗口都不算。若新建项目之后还要实际操作电脑，computerTask=true。
+new_project：明确要求新建独立项目才用。name 填简短合法目录名。只建项目没有其他要求时 createOnly=true。只有本轮明确要求另建独立 Codex 窗口、会话或对话来做任务时 newWindow=true，普通新任务、网页和应用窗口都不算。若新建项目之后还要实际操作电脑，computerTask=true。
 continue：同一成果的修改、追问、补充、回答执行助手的问题、再次处理同一文件，尽量找回原任务，尤其是当前聊天。即使没说“继续”也要识别。比如上一轮翻译后说“周五改成周一”，或修复后说“再加负数校验”。同项目的独立需求用新任务。新项目、新窗口绝不复用。仅查进度用 lookup。电脑操作与普通工作切换时按新任务派给对应模型。
 targetTaskId：continue、stop、status 只能选择 tasks 中的 id，指向同一工作才填，其他情况填空。含糊的停止请求应先澄清。不同项目之间不可复用。agentName 是新任务的简短英文名称，用小写字母和下划线描述具体目的，例如 fix_price_sum、weekly_report、translate_notice。title 用简短中文点明工作对象和动作。
 status：只用于查询一项明确匹配的 Luna 自己派发的任务。查询其他平台、项目整体或没有唯一匹配时用 lookup。不能把之前查询进度的任务当成原项目。
@@ -373,7 +373,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "uses the configured DSH gateway"]
+    #[ignore = "uses the local Codex login"]
     async fn live_route() {
         let (_tx, mut rx) = mpsc::unbounded_channel();
         let ctx = context(

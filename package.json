@@ -6,8 +6,8 @@
   "scripts": {
     "voice:setup": "python scripts/voice_setup.py",
     "voice:test": "npm run voice:setup && cargo test --manifest-path src-tauri/Cargo.toml --release speech:: -- --include-ignored --nocapture",
-    "dsh:setup": "python scripts/dsh_setup.py",
-    "runtime:setup": "npm run voice:setup && npm run dsh:setup",
+    "codex:setup": "python scripts/codex_setup.py",
+    "runtime:setup": "npm run voice:setup && npm run codex:setup",
     "predev": "npm run runtime:setup",
     "prebuild:desktop": "npm run runtime:setup",
     "dev": "vite --port 1420 --strictPort",

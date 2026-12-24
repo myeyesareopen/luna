@@ -121,7 +121,7 @@ pub fn status(t: &Task) -> String {
         "unknown" => "上次连接中断了。需要先核对记录，避免重复执行。".into(),
         "idle" => "已找到之前的对话，还没有开始新一轮。".into(),
         "running" => match t.stage.as_str() {
-            "正在连接 DSH" | "已开始执行" | "等待继续" | "等待执行" => {
+            "正在连接 Codex" | "已开始执行" | "等待继续" | "等待执行" => {
                 format!("我在处理「{title}」。")
             }
             "正在回复" => "正在整理结果。".into(),
@@ -155,8 +155,8 @@ pub fn issue(raw: &str) -> String {
     } else if lower.contains("timeout") || lower.contains("响应超时") || lower.contains("连接中断")
     {
         "连接中断了，执行结果还不确定。请先核对记录，避免重复操作。".into()
-    } else if lower.contains("codimixa_api_key") || lower.contains("not authenticated") {
-        "请检查偏好设置中的 Codimixa 密钥或 CODIMIXA_API_KEY 环境变量，再重新连接。".into()
+    } else if lower.contains("codex login") || lower.contains("not authenticated") {
+        "请在偏好设置中登录 Codex。".into()
     } else if lower.contains("账号不支持") {
         "当前账号无法使用这项任务所需的模型，任务尚未开始。".into()
     } else {

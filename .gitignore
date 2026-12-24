@@ -7,6 +7,6 @@ src-tauri/gen/
 .env
 .vscode/
 voice-models/
-/dsh-runtime/
+/codex-runtime/
 *.exe
 

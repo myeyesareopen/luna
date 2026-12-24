@@ -1,14 +1,12 @@
-"""Bind only this release's DSH revision and the voice assets verified at build time."""
+"""Package only verified Codex and voice resources."""
 import json
-from dsh_setup import ROOT, RUNTIME
+from codex_setup import ROOT, RUNTIME, verify
 
 tauri = ROOT / "src-tauri"
 target = tauri / "target"
 config = json.loads((tauri / "tauri.installer.conf.json").read_text(encoding="utf-8"))
-if not (RUNTIME / "manifest.json").is_file():
-    raise RuntimeError("Run npm run runtime:setup before bundling.")
 runtime = RUNTIME.relative_to(ROOT).as_posix()
-resources = {f"../{runtime}/": runtime + "/"}
+resources = {f"../{runtime}/{name}": f"{runtime}/{name}" for name in verify(RUNTIME)}
 for name in json.loads((target / "voice-download/resources.json").read_text(encoding="utf-8")):
     path = (ROOT / "voice-models" / name).resolve(strict=True)
     name = path.relative_to((ROOT / "voice-models").resolve()).as_posix()

@@ -81,7 +81,7 @@ pub fn window_requested(text: &str, decision: &V) -> bool {
     ) {
         return false;
     }
-    if !w.contains("dsh")
+    if !w.contains("codex")
         && any(
             &w,
             &[
@@ -102,7 +102,7 @@ pub fn window_requested(text: &str, decision: &V) -> bool {
     {
         return false;
     }
-    let w = w.replace("dsh", "");
+    let w = w.replace("codex", "");
     ["窗口", "对话", "聊天", "会话", "thread", "window"]
         .iter()
         .any(|noun| {
@@ -161,7 +161,7 @@ pub fn agent_name(d: &V, title: &str, k: &str) -> String {
 }
 
 fn same_lookup(a: &Lookup, b: &Lookup) -> bool {
-    a.dsh == b.dsh
+    a.codex == b.codex
         && a.list_projects == b.list_projects
         && (a.terms == b.terms
             || b.use_previous
@@ -365,7 +365,7 @@ mod tests {
             title: "修复价格".into(),
             agent: "fix_price".into(),
             project: "a".into(),
-            model: MODEL.into(),
+            model: "gpt-test".into(),
             session: "worker".into(),
             status: "done".into(),
             ..Default::default()
@@ -427,7 +427,7 @@ mod tests {
         let d = example();
         for text in [
             "请另开一个窗口继续刚才的修复",
-            "新开一个 DSH 会话做这件事",
+            "新开一个 Codex 会话做这件事",
             "用新对话写一个脚本",
         ] {
             assert!(window_requested(text, &json!({})));
@@ -459,7 +459,7 @@ mod tests {
     #[test]
     fn isolated_lookup_targets() {
         let mut q = Lookup {
-            dsh: true,
+            codex: true,
             terms: vec!["minetheasic".into()],
             list_projects: false,
             use_previous: false,
@@ -468,9 +468,9 @@ mod tests {
         next.use_previous = true;
         next.terms = vec!["minetheasic-demo".into()];
         assert!(same_lookup(&q, &next));
-        q.dsh = false;
+        q.codex = false;
         assert!(!same_lookup(&q, &next));
-        q.dsh = true;
+        q.codex = true;
         next.terms = vec!["another-project".into()];
         assert!(!same_lookup(&q, &next));
     }

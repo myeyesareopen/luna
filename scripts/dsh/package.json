@@ -1,8 +1,0 @@
-{
-  "name": "luna-dsh-runtime",
-  "private": true,
-  "version": "1.0.0",
-  "dependencies": {
-    "@deepseek-ai/dsh": "0.3.0-rc.4"
-  }
-}

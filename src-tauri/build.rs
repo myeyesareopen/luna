@@ -1,16 +1,14 @@
-use sha2::{Digest, Sha256};
-
 fn main() {
-    // Keep an installed version and its updater's replacement independent.
-    let mut revision = Sha256::new();
-    for file in ["node.json", "package.json", "package-lock.json"] {
-        let path = format!("../scripts/dsh/{file}");
-        println!("cargo:rerun-if-changed={path}");
-        let text = std::fs::read_to_string(path).expect("missing DSH runtime lock");
-        revision.update(text.replace("\r\n", "\n"));
-    }
-    let hash = u64::from_be_bytes(revision.finalize()[..8].try_into().unwrap());
-    println!("cargo:rustc-env=LUNA_DSH_DIR=dsh-runtime/{hash:016x}");
+    let runtime: serde_json::Value =
+        serde_json::from_str(include_str!("../scripts/codex/runtime.json")).unwrap();
+    println!(
+        "cargo:rustc-env=LUNA_CODEX_DIR=codex-runtime/{}",
+        runtime["version"].as_str().unwrap()
+    );
+    println!(
+        "cargo:rustc-env=LUNA_CODEX_VERSION={}",
+        runtime["version"].as_str().unwrap()
+    );
 
     // Text-only startup and update signals must also work without speech assets.
     println!("cargo:rustc-link-lib=delayimp");

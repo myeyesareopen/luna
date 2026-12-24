@@ -1,0 +1,12 @@
+{
+  "version": "0.180.0",
+  "sha512": "d2lvL89PG2IqUOoF66EeGOUP9swhXcXDrjcEUqf0oEwa6jUWbGGpi6pnZWugr4UsqsHNcPgMlA5JnHINRH6g0Q==",
+  "files": {
+    "bin/codex-code-mode-host.exe": "117cfe4509a3f0510c40962d47e8032203caf97e3406a9d516306e92118e8936",
+    "codex-resources/codex-command-runner.exe": "5433b855171d9ee40a76636640fb85a8f036617b63326abfee1a0ad0278a8039",
+    "codex-resources/codex-windows-sandbox-setup.exe": "21a047337c2225f5918a37814502984e69df983a3882f740da3787b9a381ca5d",
+    "bin/codex.exe": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+    "codex-path/rg.exe": "a140ac0ec5346e6aa59e13bdb09f001237632bafcede54c13b885e08efcecf64",
+    "codex-package.json": "a43612822644c6a5cad5b18f870bea80be50bc0033eb1e8046ccf4f072d54884"
+  }
+}

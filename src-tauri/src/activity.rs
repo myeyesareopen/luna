@@ -1,9 +1,7 @@
 //! Read-only snapshots. The model cannot select arbitrary files or other accounts.
-use crate::store::{clip, now, s, Chat, Data};
-use anyhow::{ensure, Context, Result};
+use crate::store::{clip, s, Chat, Data};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as V};
-use std::{fs, path::Path};
 
 pub const GUIDE: &str = r#"
 这是一次独立的只读核查。以下是 Luna 已经读取的限定范围的记录。
@@ -13,7 +11,8 @@ pub const GUIDE: &str = r#"
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Lookup {
-    pub dsh: bool,
+    #[serde(default)]
+    pub codex: bool,
     pub terms: Vec<String>,
     pub list_projects: bool,
     #[serde(default)]
@@ -25,7 +24,7 @@ fn any(text: &str, words: &[&str]) -> bool {
 }
 
 fn platform(text: &str) -> bool {
-    any(text, &["dsh", "harness", "深度求索助手"])
+    any(text, &["codex", "扣得克斯"])
 }
 
 fn asks_progress(text: &str) -> bool {
@@ -57,9 +56,8 @@ fn identifiers(text: &str) -> impl Iterator<Item = &str> {
             w.len() >= 2
                 && !matches!(
                     *w,
-                    "dsh"
-                        | "harness"
-                        | "deepseek"
+                    "codex"
+                        | "cli"
                         | "luna"
                         | "project"
                         | "status"
@@ -210,7 +208,7 @@ pub fn route(d: &Data, chat: &Chat, text: &str, decision: &mut V) -> Option<Look
         || (!named_source && !named_job && asks_progress(&current));
     if inherited {
         source = prior_lookup
-            .map(|q| q.dsh)
+            .map(|q| q.codex)
             .unwrap_or_else(|| platform(&previous));
     }
     let query = if action == "lookup" {
@@ -233,9 +231,8 @@ pub fn route(d: &Data, chat: &Chat, text: &str, decision: &mut V) -> Option<Look
                     | "所有"
                     | "列表"
                     | "工作区"
-                    | "dsh"
-                    | "deepseek"
-                    | "harness"
+                    | "codex"
+                    | "cli"
             )
         {
             terms.push(t.to_owned());
@@ -265,7 +262,7 @@ pub fn route(d: &Data, chat: &Chat, text: &str, decision: &mut V) -> Option<Look
     }
     terms.truncate(6);
     let lookup = Lookup {
-        dsh: source,
+        codex: source,
         terms,
         use_previous: inherited,
         list_projects: current.contains("项目")
@@ -296,16 +293,6 @@ impl Lookup {
 
     pub fn read(&self, d: &Data) -> V {
         let mut result = json!({"关键词":self.terms});
-        if self.dsh {
-            let home = std::env::var_os("DSH_HOME")
-                .map(std::path::PathBuf::from)
-                .or_else(|| std::env::var_os("USERPROFILE").map(|h| Path::new(&h).join(".dsh")));
-            result["DSH桌面缓存"] = home
-                .and_then(|p| self.harness(&p.join("storages")).ok())
-                .unwrap_or_else(
-                    || json!({"error":"未能读取 DSH 桌面缓存，不能据此判断没有项目。"}),
-                );
-        }
         let matches = |label: &str| self.terms.is_empty() || self.score(label) > 0;
         result["Luna项目"] = json!(d
             .projects
@@ -319,101 +306,25 @@ impl Lookup {
         result
     }
 
-    fn harness(&self, storage: &Path) -> Result<V> {
-        let data = read_json(storage, Path::new("workspace.json"))?;
-        let table = data["tables"]["workspaces"]
-            .as_object()
-            .context("没有工作区表")?;
-        let active = data["global"]["workspaceIds"].as_array();
-        let archived = data["global"]["archivedSessionIds"].as_array();
-        let mut projects = vec![];
-        let mut sessions = vec![];
-        let mut missing = 0;
-        let mut inspected = 0;
-        for (id, w) in table {
-            if active.is_some_and(|ids| !ids.iter().any(|x| x == id)) {
-                continue;
-            }
-            let name = s(&w["title"]);
-            let score = self.score(&format!("{name} {}", s(&w["path"])));
+    pub fn threads(&self, entries: &[V]) -> V {
+        let mut rows = vec![];
+        for item in entries {
+            let folder = std::path::Path::new(s(&item["cwd"]))
+                .file_name()
+                .and_then(|x| x.to_str())
+                .unwrap_or_default();
+            let title = item["name"]
+                .as_str()
+                .filter(|x| !x.is_empty())
+                .unwrap_or_else(|| s(&item["preview"]));
+            let score = self.score(&format!("{folder} {title}"));
             if self.terms.is_empty() || score > 0 {
-                projects.push((score, clip(name, 100)));
-            }
-            for sid in w["sessionIds"].as_array().into_iter().flatten() {
-                if archived.is_some_and(|a| a.contains(sid)) {
-                    continue;
-                }
-                let key = s(sid);
-                if key.is_empty()
-                    || key.len() > 100
-                    || !key
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                {
-                    continue;
-                }
-                if inspected >= 300 {
-                    break;
-                }
-                inspected += 1;
-                let file = Path::new("session_projcache")
-                    .join("sessions")
-                    .join(format!("{key}.json"));
-                let Ok(cache) = read_json(storage, &file) else {
-                    missing += 1;
-                    continue;
-                };
-                let rows = &cache["record"]["rows"];
-                let title = s(&rows["title"]["val"]);
-                let rank = score + self.score(title);
-                if rank == 0 && !self.terms.is_empty() {
-                    continue;
-                }
-                let boundary = &rows["turnBoundary"]["val"];
-                let modified = fs::metadata(storage.join(file))
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|t| t.as_millis() as u64)
-                    .unwrap_or(0);
-                let stats = &rows["sessionStats"]["val"];
-                let mut summary = json!({
-                    "项目":clip(name,100),"路径":clip(s(&w["path"]),240),"标题":clip(title,120),
-                    "轮次":boundary["lastTurn"],"轮次未关闭":boundary.get("openTurnStartSeq").map(|v|!v.is_null()),
-                    "最近步骤":boundary["lastStepBoundary"]["kind"], "累计步骤":stats["steps"],
-                    "最近开放步骤序号":stats["openStep"]["step"],
-                    "距上次提问秒":rows["sessionListMetadata"]["val"]["lastPromptAt"].as_u64().map(|t| now().saturating_sub(t)/1000),
-                    "距最近缓存更新秒_非开始时间":(modified>0).then(|| now().saturating_sub(modified)/1000)
-                });
-                if rank > 0 && !self.list_projects {
-                    if let Some(turn) = rows["turnOutline"]["val"]["turns"]
-                        .as_array()
-                        .and_then(|v| v.last())
-                    {
-                        let reply = s(&turn["response"]);
-                        if !reply.is_empty() {
-                            summary["最近一轮公开回复"] = json!(clip(reply, 400));
-                        }
-                    }
-                }
-                sessions.push((rank, modified, summary));
+                rows.push((score,json!({"项目":folder,"主题": clip(title,100),"状态":item["status"]["type"],"更新时间":item["updatedAt"]})));
             }
         }
-        projects.sort_by_key(|x| std::cmp::Reverse(x.0));
-        sessions.sort_by_key(|x| std::cmp::Reverse((x.0, x.1)));
-        Ok(
-            json!({"来源":"DeepSeek Harness 工作区与会话缓存","项目":projects.iter().take(60).map(|p|&p.1).collect::<Vec<_>>(),
-            "近期会话":sessions.iter().take(8).map(|t|&t.2).collect::<Vec<_>>(),"未读到缓存的会话数":missing,"扫描达到上限":inspected>=300}),
-        )
+        rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+        json!({"范围":"当前账号最近的 Codex 会话摘要，可能不完整","记录":rows.into_iter().take(24).map(|(_,r)|r).collect::<Vec<_>>()})
     }
-}
-fn read_json(root: &Path, path: &Path) -> Result<V> {
-    let path = root.join(path).canonicalize()?;
-    ensure!(
-        path.starts_with(root.canonicalize()?) && path.metadata()?.len() <= 2_000_000,
-        "索引异常"
-    );
-    Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
 #[cfg(test)]
@@ -430,20 +341,20 @@ mod tests {
             let q = route(
                 &d,
                 &c,
-                "查查我的 DeepSeek Harness 中在跑的 sample-site 项目进度怎么样了",
+                "查查我的 Codex CLI 中在跑的 sample-site 项目进度怎么样了",
                 &mut choice,
             )
             .unwrap();
-            assert!(q.dsh && q.score("sample-site-demo") > 0);
+            assert!(q.codex && q.score("sample-site-demo") > 0);
             assert_eq!(choice["action"], "lookup");
             assert_eq!(choice["write"], false);
             assert_eq!(choice["project"], "");
         }
         let mut choice = json!({"action":"task","write":false});
-        let q = route(&d, &c, "你看下DSH中的项目", &mut choice).unwrap();
-        assert!(q.dsh && q.list_projects && q.terms.is_empty());
+        let q = route(&d, &c, "你看下Codex CLI中的项目", &mut choice).unwrap();
+        assert!(q.codex && q.list_projects && q.terms.is_empty());
         let q = route(&d, &c, "x.com爬虫项目进度怎么样了", &mut choice).unwrap();
-        assert!(!q.dsh && q.score("查找 X.com 指定账号爬虫") > q.score("另一个爬虫"));
+        assert!(!q.codex && q.score("查找 X.com 指定账号爬虫") > q.score("另一个爬虫"));
     }
 
     #[test]
@@ -451,11 +362,11 @@ mod tests {
         let mut d = Data::default();
         d.new_chat(false);
         let id = d.active.clone();
-        d.msg(&id, "user", "DSH 里复刻项目的进度怎么样了", "", "");
+        d.msg(&id, "user", "Codex 里复刻项目的进度怎么样了", "", "");
         d.msg(&id, "assistant", "项目叫什么？", "", "");
         let mut choice = json!({"action":"chat"});
         let q = route(&d, &d.chats[0], "sample-demo", &mut choice).unwrap();
-        assert!(q.dsh && q.terms == ["sample-demo"]);
+        assert!(q.codex && q.terms == ["sample-demo"]);
         d.tasks.push(Task {
             id: "previous".into(),
             chat: id.clone(),
@@ -471,7 +382,7 @@ mod tests {
             &mut json!({"action":"continue","task":"previous"}),
         )
         .unwrap();
-        assert!(q.dsh && q.terms == ["sample-demo"]);
+        assert!(q.codex && q.terms == ["sample-demo"]);
         d.chats[0].through = 4;
         assert!(route(
             &d,
@@ -492,8 +403,8 @@ mod tests {
         });
         for (msg, action) in [
             ("你好", "chat"),
-            ("查下 DSH 官网的项目教程", "search"),
-            ("打开 DSH 查看项目", "computer"),
+            ("查下 Codex 官网的项目教程", "search"),
+            ("打开 Codex 查看项目", "computer"),
             ("执行到哪了", "status"),
             ("停止任务", "stop"),
             ("继续之前的任务", "continue"),
@@ -510,32 +421,25 @@ mod tests {
         assert!(route(
             &d,
             &private,
-            "查 DSH 项目进展",
+            "查 Codex 项目进展",
             &mut json!({"action":"lookup"})
         )
         .is_none());
     }
 
     #[test]
-    fn dsh_scope_and_stale_activity() {
-        let root = std::env::temp_dir().join(format!("luna-test-{}", id()));
-        let sessions = root.join("session_projcache/sessions");
-        fs::create_dir_all(&sessions).unwrap();
-        fs::write(root.join("workspace.json"),json!({"global":{"workspaceIds":["a"],"archivedSessionIds":["old"]},
-            "tables":{"workspaces":{"a":{"title":"alpha-demo","path":"F:/alpha","sessionIds":["active","old","../other"]},
-            "b":{"title":"other","sessionIds":["unrelated"]}}}}).to_string()).unwrap();
-        let file = sessions.join("active.json");
-        fs::write(&file,json!({"record":{"rows":{"title":{"val":"新版本"},"turnBoundary":{"val":{"openTurnStartSeq":34,"lastTurn":3}},"systemSections":{"val":"private"}}}}).to_string()).unwrap();
-        let query = Lookup {
-            dsh: true,
-            terms: vec!["alpha".into()],
+    fn thread_summaries_do_not_leak_unrelated_history() {
+        let q = Lookup {
+            codex: true,
+            terms: vec!["demo".into()],
             list_projects: false,
             use_previous: false,
         };
-        let v = query.harness(&root).unwrap();
-        assert_eq!(v["近期会话"][0]["轮次未关闭"], true);
-        assert_eq!(v["未读到缓存的会话数"], 0);
-        assert!(!v.to_string().contains("private"));
-        fs::remove_dir_all(&root).unwrap();
+        let result = q.threads(&[
+            json!({"cwd":"F:/demo","name":"项目","preview":"hidden"}),
+            json!({"cwd":"F:/other","name":"another"}),
+        ]);
+        assert_eq!(result["记录"].as_array().unwrap().len(), 1);
+        assert!(!result.to_string().contains("hidden"));
     }
 }

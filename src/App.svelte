@@ -60,8 +60,7 @@
     connecting: true,
     error: '',
     models: [],
-    keySource: 'missing',
-    searchKey: false,
+    cliVersion: '',
     profiles: [],
     profile: null,
     projects: [],
@@ -77,7 +76,6 @@
     text = $state(''),
     filter = $state(''),
     name = $state(''),
-    apiKey = $state(''),
     folderPath = $state(''),
     alert = $state(''),
     confirm = $state(''),
@@ -87,6 +85,7 @@
     hover = $state(false),
     moving = false,
     sending = $state(false),
+    signingIn = $state(false),
     allowWrite = $state(false),
     animating = $state(false);
   let input: HTMLTextAreaElement = $state()!,
@@ -110,7 +109,7 @@
     settings: '偏好设置',
     projects: '选择项目',
     create: '新建项目',
-    sessions: 'DSH 会话',
+    sessions: 'Codex 会话',
     overview: '更多',
   };
 
@@ -203,7 +202,6 @@
     }
   }
   async function page(to: string) {
-    apiKey = '';
     screen = to;
     filter = '';
     confirm = '';
@@ -241,7 +239,7 @@
     if (sending || !text.trim() || (!job && snap.phase) || !snap.ready) return;
     if (job && task?.legacy && confirm !== task.id) {
       confirm = task.id;
-      toast('将把上次摘要和补充要求交给新的 DSH 会话。再次发送以确认。');
+      toast('将把上次摘要和补充要求交给新的 Codex 会话。再次发送以确认。');
       return;
     }
     sending = true;
@@ -494,7 +492,7 @@
           </div>
           <h2>{task.title}</h2>
           {#if task.legacy}
-            <p class="small">旧任务仅保留本地记录。继续时会将摘要交给新的 DSH 会话。</p>
+            <p class="small">旧任务仅保留本地记录。继续时会将摘要交给新的 Codex 会话。</p>
             {#if task.checkpoint}<details>
                 <summary>查看将发送的摘要</summary>
                 <p class="small">{task.checkpoint}</p>
@@ -551,7 +549,7 @@
                 class="sub"
                 onclick={async () => {
                   if (await run('verify', { id: jobID }))
-                    toast('DSH 会话存在，请根据产物核实执行结果。');
+                    toast('Codex 会话存在，请根据产物核实执行结果。');
                 }}><RefreshCw size={14} />核对记录</button
               >{/if}
             {#if task.result}<button class="sub" onclick={() => copy(task?.result || '', 'task')}
@@ -616,14 +614,10 @@
           {/if}
           {#if snap.error}
             <div class="message">
-              {#if snap.ready && snap.keySource === 'missing'}
-                <button class="bubble request" onclick={() => page('settings')}
-                  >点这里设置 Codimixa API Key，开始使用 Luna。</button
-                >
+              {#if snap.error.includes('登录 Codex')}
+                <button class="bubble request" onclick={() => page('settings')}>点这里登录 Codex</button>
               {:else}
-                <button class="bubble request" onclick={() => run('init')}
-                  >{snap.error} 点这里重试。</button
-                >
+                <button class="bubble request" onclick={() => run('init')}>{snap.error} 点这里重试。</button>
               {/if}
             </div>
           {/if}
@@ -721,7 +715,7 @@
               >
               <button
                 class="micro"
-                title="删除 Luna 对话，不删除 DSH 任务"
+                title="删除 Luna 对话，不删除 Codex 任务"
                 aria-label="删除对话"
                 onclick={() => {
                   if (confirm === c.id) {
@@ -781,7 +775,7 @@
                 >
                 <button
                   class="micro"
-                  title="查看最近的 DSH 会话"
+                  title="查看最近的 Codex 会话"
                   aria-label="查看历史会话"
                   onclick={() => sessions(p, r)}><History size={16} /></button
                 >
@@ -845,55 +839,26 @@
             </div>
           {:else}<div class="empty"><Brain size={30} />还没有保存的记忆</div>{/each}
         {:else if screen === 'settings'}
-          <h3>DeepSeek Harness CLI</h3>
+          <h3>内置 Codex CLI {snap.cliVersion}</h3>
           <p class="small">
-            {snap.connecting ? '正在连接…' : snap.models.length ? 'ACP 已就绪' : '未连接'} · Codimixa
+            {snap.connecting ? '正在连接…' : snap.models.length ? '已连接本机 Codex 账号' : '未连接'}
           </p>
-          <p class="small">deepseek-v4.1-flash · 路由 low · 工作 xhigh</p>
-          {#if snap.keySource === 'environment'}
-            <p class="small">正在使用环境变量 CODIMIXA_API_KEY。</p>
-          {:else}
-            <p class="small">密钥由 Windows 加密保存在本机，此用户的所有 Luna 档案共用。</p>
-            <input
-              class="field"
-              type="password"
-              aria-label="Codimixa API Key"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder={snap.keySource === 'local'
-                ? '已保存，输入新密钥可替换'
-                : '填写 Codimixa API Key'}
-              bind:value={apiKey}
-            />
-            <div class="row">
-              <button
-                class="sub"
-                disabled={snap.connecting || !snap.ready || !apiKey.trim()}
-                onclick={async () => {
-                  if (await run('saveKey', { text: apiKey.trim() })) apiKey = '';
-                }}>保存并连接</button
-              >
-              {#if snap.keySource === 'local'}
-                <button
-                  class="sub"
-                  disabled={snap.connecting}
-                  onclick={async () => {
-                    if (confirm !== 'removeKey') {
-                      confirm = 'removeKey';
-                      return;
-                    }
-                    if (await run('removeKey')) apiKey = confirm = '';
-                  }}>{confirm === 'removeKey' ? '确认移除' : '移除本机密钥'}</button
-                >
-              {/if}
-            </div>
+          {#if snap.models.length}
+            <p class="small">{snap.models[0]} · 路由 low · 工作 xhigh</p>
           {/if}
-          <p class="small">
-            {snap.searchKey
-              ? '已配置网页搜索凭据'
-              : '可直接读取公开网址。通用搜索需配置 DEEPSEEK_API_KEY。'}
-          </p>
-          <p class="small">电脑操作仅在指定任务中连接 DSH Computer Use，按提示授权。</p>
+          <p class="small">使用内置 CLI 和本机 Codex 登录状态，无需单独安装或填写密钥。</p>
+          {#if !snap.models.length && snap.ready}
+            <button class="sub" disabled={signingIn || snap.connecting}
+              onclick={async () => {
+                signingIn = true;
+                try {
+                  await run('login');
+                } finally {
+                  signingIn = false;
+                }
+              }}>{signingIn ? '请在浏览器完成登录…' : '登录 Codex'}</button>
+          {/if}
+          <p class="small">联网查询使用 Codex 搜索。电脑操作需要本机启用 Computer Use 插件。</p>
           {#if snap.error}<p class="small">{snap.error}</p>{/if}
           {#if snap.profiles.length > 1}
             <h3>本地档案</h3>
@@ -942,8 +907,7 @@
           </div>
           <p class="small">
             可直接说“露娜，今天几号”。播完后 10 秒内可继续问，说“结束对话”或按 Ctrl + Shift + M
-            收起。音频只在本机处理，识别出的指令会通过 DSH 发给
-            Codimixa。预览使用本地示例，不发送消息。
+            收起。音频只在本机处理，识别出的指令会发送到 Codex。预览使用本地示例，不发送消息。
           </p>
           <h3>外观</h3>
           <label class="setting"

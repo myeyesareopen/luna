@@ -1,0 +1,9 @@
+OpenAI Codex
+Copyright 2025 OpenAI
+
+Includes MIT-licensed code derived from Ratatui (https://github.com/ratatui/ratatui).
+Copyright (c) 2016-2022 Florian Dehau
+Copyright (c) 2023-2025 The Ratatui Developers
+
+Upstream notice: https://github.com/openai/codex/blob/rust-v0.180.0/NOTICE
+See RATATUI-LICENSE and RIPGREP-UNLICENSE for the included third-party notices.
