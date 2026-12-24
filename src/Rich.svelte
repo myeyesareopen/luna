@@ -1,40 +1,45 @@
 <script lang="ts">
   import { tr } from './i18n.svelte';
   import { api } from './api';
-  import { richBlocks } from './richText';
+  import { FolderOpen } from 'lucide-svelte';
+  import { inlineParts, richBlocks } from './richText';
   import ChartView from './ChartView.svelte';
   interface Props {
     text?: string;
     streaming?: boolean;
+    onLinkError: (error: unknown) => void;
   }
 
-  let { text = '', streaming = false }: Props = $props();
+  let { text = '', streaming = false, onLinkError }: Props = $props();
   const blocks = $derived(richBlocks(text, streaming));
-  const parts = (line: string) =>
-    line
-      .split(
-        /(\[[^\]\n]+\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s，。！？）)\]]+|\*\*[^*]+\*\*|`[^`]+`)/g,
-      )
-      .filter(Boolean)
-      .map((part) => {
-        const link = part.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/);
-        return {
-          part,
-          href: link?.[2] ?? (/^https?:/.test(part) ? part : ''),
-          label: link?.[1] ?? part,
-        };
-      });
+  function openLink(op: 'link' | 'file' | 'reveal', text: string) {
+    void api(op, { text }).catch(onLinkError);
+  }
 </script>
 
 {#snippet inline(value: string)}
-  {#each parts(value) as { part, href, label }}
-    {#if href}
-      <button class="link" title={href} onclick={() => api('link', { text: href })}>{label}</button>
-    {:else if part.startsWith('**') && part.endsWith('**')}
-      <b>{part.slice(2, -2)}</b>
-    {:else if part.startsWith('`') && part.endsWith('`')}
-      <code>{part.slice(1, -1)}</code>
-    {:else}{part}{/if}
+  {#each inlineParts(value) as part}
+    {#if part.kind === 'file'}
+      <span class="file-link">
+        <button class="link" title={part.href} onclick={() => openLink('file', part.href)}
+          >{part.text}</button
+        >
+        <button
+          class="reveal-file"
+          title={tr('在文件夹中显示')}
+          aria-label={tr('在文件夹中显示') + ' · ' + part.text}
+          onclick={() => openLink('reveal', part.href)}><FolderOpen size={15} /></button
+        >
+      </span>
+    {:else if part.kind === 'link'}
+      <button class="link" title={part.href} onclick={() => openLink('link', part.href)}
+        >{part.text}</button
+      >
+    {:else if part.kind === 'bold'}
+      <b>{@render inline(part.text)}</b>
+    {:else if part.kind === 'code'}
+      <code>{part.text}</code>
+    {:else}{part.text}{/if}
   {/each}
 {/snippet}
 

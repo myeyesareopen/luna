@@ -1394,6 +1394,10 @@ async fn dispatch(a: App, op: &str, v: V) -> Result<V> {
         load(a, (op == "profile").then_some(k)).await?;
         return Ok(V::Null);
     }
+    if matches!(op, "file" | "reveal") {
+        crate::local_link::open(&a, text, op == "reveal")?;
+        return Ok(V::Null);
+    }
     if op == "link" {
         let u = tauri::Url::parse(text)?;
         ensure!(

@@ -78,6 +78,58 @@ function chartData(source: string): Chart | undefined {
   }
 }
 
+type InlinePart =
+  | { kind: 'text' | 'code' | 'bold'; text: string }
+  | { kind: 'link' | 'file'; text: string; href: string };
+
+// Codex uses drive paths, /C:/... and file:///C:/... in Markdown destinations.
+// Decode only the destination, never the displayed label or surrounding message.
+function filePath(target: string): string | undefined {
+  const match = /^(?:file:\/\/\/|\/)?([a-z]:[\\/].*)$/i.exec(target);
+  if (!match) return;
+  let path = match[1];
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // A literal % in a Windows file name isn't necessarily a URI escape.
+  }
+  path = path.replaceAll('/', '\\');
+  if (
+    /[<>:"|?*]/.test(path.slice(2)) ||
+    path.split('\\').includes('..') ||
+    [...path].some((c) => c.charCodeAt(0) < 32)
+  )
+    return;
+  return path;
+}
+
+export function inlineParts(line: string): InlinePart[] {
+  // Code and emphasis take precedence over links. Angle brackets delimit paths
+  // with spaces or parentheses. Also accept a soft wrap after the link label.
+  const tokens =
+    /`[^`\n]+`|\*\*[^*]+\*\*|\[([^\[\]\n]+)\][ \t]*(?:\n[ \t]*)?\((?:[ \t]*<([^<>\n]+)>[ \t]*|((?:[^<>()\n]|\([^()\n]*\))+))\)|https?:\/\/[^\s，。！？）)\]<>`]+/gi;
+  const parts: InlinePart[] = [];
+  let start = 0;
+  for (const match of line.matchAll(tokens)) {
+    const [raw, label, wrapped, bare] = match;
+    if (match.index > start) parts.push({ kind: 'text', text: line.slice(start, match.index) });
+    start = match.index + raw.length;
+    if (raw.startsWith('`')) parts.push({ kind: 'code', text: raw.slice(1, -1) });
+    else if (raw.startsWith('**')) parts.push({ kind: 'bold', text: raw.slice(2, -2) });
+    else {
+      const href = (wrapped ?? bare ?? raw).trim();
+      const text = label ?? raw;
+      if (/^https?:\/\/\S+$/i.test(href)) parts.push({ kind: 'link', text, href });
+      else {
+        const path = filePath(href);
+        parts.push(path ? { kind: 'file', text, href: path } : { kind: 'text', text: raw });
+      }
+    }
+  }
+  if (start < line.length) parts.push({ kind: 'text', text: line.slice(start) });
+  return parts;
+}
+
 type Block =
   | { kind: 'text' | 'code'; text: string }
   | { kind: 'heading'; level: number; text: string }

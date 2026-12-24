@@ -2,6 +2,7 @@
 mod activity;
 mod codex;
 mod engine;
+mod local_link;
 mod preferences;
 mod router;
 mod speech;

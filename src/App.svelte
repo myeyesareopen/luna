@@ -554,6 +554,7 @@
             </p>{/if}
           {#if task.result || task.partial}<article class="result">
               <Rich
+                onLinkError={toast}
                 text={['failed', 'stopped'].includes(task.status)
                   ? localNotice(task.result)
                   : task.result || task.partial}
@@ -615,6 +616,7 @@
             <div class={['message', { user: m.role === 'user' }]}>
               <div class="bubble" aria-label={m.role === 'user' ? tr('我') : 'Luna'} role="group">
                 <Rich
+                  onLinkError={toast}
                   text={m.role === 'assistant' && m.tag === '提示' ? localNotice(m.text) : m.text}
                 />
               </div>
@@ -622,7 +624,7 @@
           {/each}
           {#if snap.preview}
             <div class="message">
-              <div class="bubble"><Rich text={snap.preview} streaming /></div>
+              <div class="bubble"><Rich onLinkError={toast} text={snap.preview} streaming /></div>
             </div>
           {/if}
           {#if approval}

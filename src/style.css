@@ -450,6 +450,25 @@ pre {
 .rich > .md-heading:last-child {
   margin-bottom: 0;
 }
+.rich .file-link {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.rich .reveal-file {
+  flex-shrink: 0;
+  color: inherit;
+  opacity: 0.75;
+  padding: 3px 4px;
+  margin-left: 2px;
+  border-radius: 5px;
+}
+.rich .reveal-file:hover,
+.rich .reveal-file:focus-visible {
+  background: var(--hover);
+  opacity: 1;
+}
 .rich .link {
   display: inline;
   white-space: normal;
@@ -924,6 +943,11 @@ main.conversation:before {
 }
 .message .bubble:has(.table-scroll) {
   max-width: 100%;
+}
+@media (max-width: 380px) {
+  .message .bubble:has(.file-link) {
+    max-width: 100%;
+  }
 }
 .message .bubble:has(.chart-card) {
   width: 100%;
