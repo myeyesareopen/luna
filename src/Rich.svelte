@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from './i18n.svelte';
   import { api } from './api';
   import { richBlocks } from './richText';
   import ChartView from './ChartView.svelte';
@@ -44,7 +45,7 @@
         {@render inline(block.text)}
       </svelte:element>
     {:else if block.kind === 'table'}
-      <div class="table-scroll" role="region" aria-label="表格">
+      <div class="table-scroll" role="region" aria-label={tr('表格')}>
         <table>
           <thead>
             <tr>
@@ -69,11 +70,15 @@
         <ChartView chart={block.chart} />
       {/key}
     {:else if block.kind === 'pending'}
-      <div class="live">正在绘制图表…</div>
+      <div class="live">{tr('正在绘制图表…')}</div>
     {:else if block.kind === 'code'}
       <pre>{block.text}</pre>
     {:else}
-      <p>{@render inline(block.text)}</p>
+      <p>
+        {@render inline(
+          block.text === '图表数据不完整或格式有误，无法绘制。' ? tr(block.text) : block.text,
+        )}
+      </p>
     {/if}
   {/each}
 </div>

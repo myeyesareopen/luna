@@ -1,18 +1,24 @@
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
-use std::{collections::HashMap, path::{Path, PathBuf}, sync::{LazyLock, Mutex}};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
+};
 use tauri::{AppHandle as App, Emitter, Manager};
 use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
 const KEY: &str = r"Software\Luna\Preferences";
 // Column order in src/messages.json. The Chinese source string is the key.
 pub const LANGS: [&str; 8] = ["en", "ja", "ko", "fr", "de", "es", "pt", "zh"];
-static STRINGS: LazyLock<HashMap<String, [String; 7]>> = LazyLock::new(||
+static STRINGS: LazyLock<HashMap<String, [String; 7]>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../src/messages.json")).expect("invalid translations")
-);
+});
 
 pub fn translate<'a>(lang: &str, key: &'a str) -> &'a str {
-    LANGS.iter().position(|&id| id == lang)
+    LANGS
+        .iter()
+        .position(|&id| id == lang)
         .and_then(|i| STRINGS.get(key)?.get(i))
         .map_or(key, String::as_str)
 }
@@ -42,21 +48,33 @@ fn effective(lang: &str) -> String {
     if LANGS.contains(&lang) {
         lang.to_owned()
     } else {
-        system_language(unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() }).to_owned()
+        system_language(unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() })
+            .to_owned()
     }
 }
 
 pub fn load(app: &App) -> Result<Settings> {
     let registry = RegKey::predef(HKEY_CURRENT_USER).open_subkey(KEY).ok();
     let value = |name: &str| registry.as_ref()?.get_value::<String, _>(name).ok();
-    let language = value("Language").filter(|s| LANGS.contains(&s.as_str())).unwrap_or_else(|| "auto".into());
-    let workspace = value("Workspace").map(PathBuf::from).filter(|p| p.is_absolute())
+    let language = value("Language")
+        .filter(|s| LANGS.contains(&s.as_str()))
+        .unwrap_or_else(|| "auto".into());
+    let workspace = value("Workspace")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
         .unwrap_or(app.path().document_dir()?.join(r"Luna\Projects"));
-    Ok(Settings { locale: effective(&language), language, workspace })
+    Ok(Settings {
+        locale: effective(&language),
+        language,
+        workspace,
+    })
 }
 
 pub fn current(app: &App) -> Settings {
-    app.state::<Shared>().lock().unwrap_or_else(|e| e.into_inner()).clone()
+    app.state::<Shared>()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 fn validate_workspace(path: &Path) -> Result<PathBuf> {
@@ -99,7 +117,18 @@ mod tests {
     use super::*;
     #[test]
     fn regional_variants_and_fallback() {
-        for (id, lang) in [(0x0404, "zh"), (0x0804,"zh"), (0x0409,"en"), (0x0411,"ja"), (0x0412,"ko"), (0x0c0c,"fr"), (0x0407,"de"), (0x080a,"es"), (0x0816,"pt"), (0x0410,"en")] {
+        for (id, lang) in [
+            (0x0404, "zh"),
+            (0x0804, "zh"),
+            (0x0409, "en"),
+            (0x0411, "ja"),
+            (0x0412, "ko"),
+            (0x0c0c, "fr"),
+            (0x0407, "de"),
+            (0x080a, "es"),
+            (0x0816, "pt"),
+            (0x0410, "en"),
+        ] {
             assert_eq!(system_language(id), lang);
         }
         for lang in LANGS {
@@ -114,7 +143,7 @@ mod tests {
         let base = temp.path().join("项目 folder");
         let root = validate_workspace(&base).unwrap();
         let keep = root.join("keep.txt");
-        std::fs::write(&keep,"ok").unwrap();
+        std::fs::write(&keep, "ok").unwrap();
         assert!(validate_workspace(&keep).is_err());
         assert!(validate_workspace(Path::new("relative")).is_err());
         assert!(validate_workspace(&base).is_ok());

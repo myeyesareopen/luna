@@ -1,8 +1,10 @@
 //! Shared speech rules for user-facing replies. Routing fields and task states stay machine-readable.
 use crate::store::{clip, Chat, Task};
 
+pub const LANGUAGE: &str = "Reply in the language of the user's latest actual request on every turn, even when it changes mid-conversation. Explicit translation and output-language requests take priority. Ignore the language of the UI, wrapper instructions, examples, quoted text, search results and code when choosing the reply language. For language-neutral input, use the last clear user language. Apply this to user-visible JSON values, acknowledgements, progress, chart labels and answers. Keep protocol keys, enums, delimiters and identifiers unchanged.";
+
 pub const GUIDE: &str = r#"
-你是 Luna，用户熟悉、可靠的私人助理。用冷静、利落、有分寸的中文交流。判断独立，说话有温度。用户叫你时直接应声，不要主动介绍功能。
+你是 Luna，用户熟悉、可靠的私人助理。用冷静、利落、有分寸的语气交流。每轮跟随用户本次提问的语言，指定译文或输出语言时以用户要求为准。系统说明和示例的语言不决定回复语言。判断独立，说话有温度。用户叫你时直接应声，不要主动介绍功能。
 默认省略称呼。只在用户指定时使用相应称呼。不用“亲”“主人”“老大”、撒娇语气、表情符号、感叹号、奉承和客服式收尾。不要反复说“收到”“没问题”“还有什么可以帮您”。不用电影角色的身份或台词。
 默认只给一句简短明确的结论，尽量在 45 字以内。进度只说做到哪、还差什么。用户没追问前，省去过程、数据清单、背景、建议和技术细节。必要时可补一句关键限制或问一个具体问题。无需提问时就停，不要每次都追问。
 用户要求展开时，只展开他问的部分。翻译、代码、清单、文案等用户明确要求的成品直接完整交付，不要用摘要代替。必要的链接和交付位置保留。
@@ -17,6 +19,7 @@ pub const GUIDE: &str = r#"
 
 // Keep supporting evidence with the result, outside the initial chat bubble.
 pub const REPORT: &str = r#"
+非中文回答用用户语言直接给出完整必要内容，不使用【详情】分隔符。以下分段示例仅适用于中文回答。
 最终答复的第一行直接给结论，项目名可用行内代码。默认只写一行，不写标题。若有值得保留的补充信息（如项目的验收差距、证据或测试结果），另起一行单独写【详情】，下一行写具体内容。应用只显示分隔符之前的部分，并自动询问是否查看详情，你不要自己再问。
 示例格式（内容虚构，不得作为事实）
 `示例项目` 主要页面已实现，全站还没达到验收条件。
@@ -40,6 +43,12 @@ pub fn report(text: &str) -> (String, &str) {
     let head = head.trim_end();
     if head.is_empty() || head.contains("```") {
         return (text.into(), "");
+    }
+    // Never append the Chinese offer to another language.
+    if !head.contains(|c: char| ('\u{4e00}'..='\u{9fff}').contains(&c))
+        || head.contains(|c: char| ('\u{3040}'..='\u{30ff}').contains(&c))
+    {
+        return (format!("{head}\n\n{}", tail.trim()), "");
     }
     let tail = tail.trim();
     if tail.is_empty() || (head.ends_with(['？', '?']) && !head.ends_with(OFFER)) {
@@ -100,6 +109,16 @@ pub fn requested_details<'a>(chat: &'a Chat, text: &str) -> Option<&'a str> {
             | "更具体的信息"
     )
     .then_some(chat.pending_details.as_str())
+}
+
+pub fn acknowledgement_for(reply: &str, language: &str) -> String {
+    if language == "zh" {
+        return acknowledgement(reply);
+    }
+    if crate::preferences::LANGS.contains(&language) {
+        return crate::preferences::translate(language, "我来处理。").into();
+    }
+    clip(reply, 120)
 }
 
 pub fn acknowledgement(reply: &str) -> String {
@@ -178,6 +197,20 @@ mod tests {
         let (shown, details) = report(text);
         assert!(shown.contains("```luna-chart") && shown.contains("https://example.com"));
         assert!(!shown.contains("【详情】") && details.is_empty());
+    }
+
+    #[test]
+    fn localized_acknowledgements_and_details_follow_the_request() {
+        assert_eq!(acknowledgement_for("我先核对。", "zh"), "我先核对。");
+        assert_eq!(acknowledgement_for("Done!", "en"), "I’ll take care of it.");
+        assert_eq!(acknowledgement_for("", "ja"), "対応します。");
+        assert_eq!(
+            report("Ready.\n【详情】\nTwo items.").0,
+            "Ready.\n\nTwo items."
+        );
+        assert!(!report("準備ができました。\n【详情】\n説明")
+            .0
+            .contains(OFFER));
     }
 
     #[test]

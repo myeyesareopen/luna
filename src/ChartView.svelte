@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from './i18n.svelte';
   import { ChartNoAxesColumn, ChartPie, ChartSpline, Table2 } from 'lucide-svelte';
   import {
     axisLabel,
@@ -135,14 +136,14 @@
     <div class="heading">{chart.title}</div>
     <button
       class="toggle"
-      aria-label={asTable ? '返回图表' : '查看图表数据'}
+      aria-label={asTable ? tr('返回图表') : tr('查看图表数据')}
       aria-pressed={asTable}
       onclick={() => (asTable = !asTable)}
     >
-      {#if !asTable}<Table2 size={13} />数据
-      {:else if pie}<ChartPie size={13} />饼图
-      {:else if bars}<ChartNoAxesColumn size={13} />柱状图
-      {:else}<ChartSpline size={13} />折线图{/if}
+      {#if !asTable}<Table2 size={13} />{tr('数据')}
+      {:else if pie}<ChartPie size={13} />{tr('饼图')}
+      {:else if bars}<ChartNoAxesColumn size={13} />{tr('柱状图')}
+      {:else}<ChartSpline size={13} />{tr('折线图')}{/if}
     </button>
   </figcaption>
   {#if asTable}
@@ -150,11 +151,11 @@
       <table>
         <thead>
           <tr>
-            <th>{chart.type === 'line' ? '时间' : '项目'}</th>
+            <th>{chart.type === 'line' ? tr('时间') : tr('类别')}</th>
             {#each rows as row}
-              <th>{row.name || '数值'}{chart.unit ? '（' + chart.unit + '）' : ''}</th>
+              <th>{row.name || tr('数值')}{chart.unit ? ' (' + chart.unit + ')' : ''}</th>
             {/each}
-            {#if pie}<th>占比</th>{/if}
+            {#if pie}<th>{tr('占比')}</th>{/if}
           </tr>
         </thead>
         <tbody>
@@ -175,9 +176,11 @@
       <div class="comparison">
         <span class="asof">{chart.labels[active]}{unit ? ' · ' + chart.unit : ''}</span>
         {#if comparisonData}
-          <div class="modes" role="group" aria-label="纵轴刻度">
-            <button aria-pressed={!relative} onclick={() => (mode = 'raw')}>原值</button>
-            <button aria-pressed={relative} onclick={() => (mode = 'change')}>较起点涨跌</button>
+          <div class="modes" role="group" aria-label={tr('纵轴刻度')}>
+            <button aria-pressed={!relative} onclick={() => (mode = 'raw')}>{tr('原值')}</button>
+            <button aria-pressed={relative} onclick={() => (mode = 'change')}
+              >{tr('较起点涨跌')}</button
+            >
           </div>
         {/if}
       </div>
@@ -192,10 +195,10 @@
             title={row.name +
               ' · ' +
               (hidden.includes(i)
-                ? '显示系列'
+                ? tr('显示系列')
                 : visible.length === 1
-                  ? '至少显示一个系列'
-                  : '隐藏系列')}
+                  ? tr('至少显示一个系列')
+                  : tr('隐藏系列'))}
             onclick={() => toggleSeries(i)}
           >
             <span class="key"><i></i><b>{row.name}</b></span>
@@ -249,12 +252,12 @@
           {/each}
         </div>
       </div>
-      <div class="total">合计 <b>{displayValue(sum)}{unit}</b></div>
+      <div class="total">{tr('合计')} <b>{displayValue(sum)}{unit}</b></div>
     {:else}
       <div
         class="plot"
         role="group"
-        aria-label="逐项查看"
+        aria-label={tr('逐项查看')}
         bind:clientWidth={width}
         onpointermove={inspect}
         onpointerdown={inspect}
@@ -362,7 +365,7 @@
           max={count - 1}
           step="1"
           value={active}
-          aria-label="查看图表各项数值"
+          aria-label={tr('查看图表各项数值')}
           aria-valuetext={caption}
           oninput={(e) => (selected = e.currentTarget.valueAsNumber)}
           style:left={left + 'px'}

@@ -1,3 +1,4 @@
+import { ui, type Preferences } from './i18n.svelte';
 import { invoke } from '@tauri-apps/api/core';
 export type Project = { id: string; name: string; roots: string[] };
 export type Chat = {
@@ -33,6 +34,7 @@ export type Task = {
   lookup: object | null;
 };
 export type Snapshot = {
+  preferences?: Preferences;
   data: {
     active: string;
     chats: Chat[];
@@ -68,7 +70,7 @@ export const labels: Record<string, string> = {
 };
 export const busy = (t: Task) => ['queued', 'running', 'waiting', 'stopping'].includes(t.status);
 export const date = (n: number) =>
-  new Date(n).toLocaleString('zh-CN', {
+  new Date(n).toLocaleString(ui.locale, {
     month: 'numeric',
     day: 'numeric',
     hour: '2-digit',

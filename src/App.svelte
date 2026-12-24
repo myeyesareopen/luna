@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { applyLanguage, approvalText, languages, localNotice, ui, tr } from './i18n.svelte';
   import { onMount, tick } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
   import { invoke } from '@tauri-apps/api/core';
@@ -77,6 +78,7 @@
     filter = $state(''),
     name = $state(''),
     folderPath = $state(''),
+    workspace = $state(''),
     alert = $state(''),
     confirm = $state(''),
     copyID = $state(''),
@@ -136,7 +138,7 @@
     }
   });
   function toast(message: unknown) {
-    alert = String(message);
+    alert = localNotice(String(message));
     clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => (alert = ''), 5500);
   }
@@ -169,6 +171,9 @@
         for (const id of Object.keys(drafts)) delete drafts[id];
         recent = [];
       }
+      if (next.preferences && next.preferences.workspace !== ui.workspace)
+        workspace = next.preferences.workspace;
+      applyLanguage(next.preferences);
       snap = next;
       if (project && !snap.projects.some((p) => p.id === project)) {
         project = '';
@@ -203,6 +208,7 @@
   }
   async function page(to: string) {
     screen = to;
+    if (to === 'settings') workspace = ui.workspace;
     filter = '';
     confirm = '';
     alias = snap.data.aliases[project] || '';
@@ -239,7 +245,7 @@
     if (sending || !text.trim() || (!job && snap.phase) || !snap.ready) return;
     if (job && task?.legacy && confirm !== task.id) {
       confirm = task.id;
-      toast('将把上次摘要和补充要求交给新的 Codex 会话。再次发送以确认。');
+      toast(tr('将把上次摘要和补充要求交给新的 Codex 会话。再次发送以确认。'));
       return;
     }
     sending = true;
@@ -264,7 +270,7 @@
     if (
       name.trim() &&
       (await run('send', {
-        text: '新建项目「' + name.trim() + '」',
+        text: tr('新建项目「{0}」', name.trim()),
         mode: 'new_project',
         createOnly: true,
         name: name.trim(),
@@ -326,7 +332,7 @@
       copyID = k;
       setTimeout(() => (copyID = ''), 1300);
     } catch {
-      toast('请选中文字后复制');
+      toast(tr('请选中文字后复制'));
     }
   }
   function down(e: PointerEvent) {
@@ -438,8 +444,8 @@
 {#if orb}
   <button
     class={['floating', { animating, voicing: !!speech?.origin }]}
-    aria-label="打开 Luna"
-    title={speech?.enabled ? 'Luna · ' + speech.message : 'Luna · 点击展开，拖动移动'}
+    aria-label={tr('打开 Luna')}
+    title={speech?.enabled ? 'Luna · ' + tr(speech.message) : tr('Luna · 点击展开，拖动移动')}
     onclick={orbClick}
     onpointerdown={down}
     onpointermove={move}
@@ -463,14 +469,14 @@
   <main class={{ job, still, shown: visible, conversation }} style:--opacity={alpha / 100}>
     {#if job}
       <header>
-        <button class="icon" aria-label="返回" title="返回" onclick={exitTask}
+        <button class="icon" aria-label={tr('返回')} title={tr('返回')} onclick={exitTask}
           ><ChevronLeft /></button
         >
-        <div class="brand" data-tauri-drag-region><b>任务详情</b></div>
+        <div class="brand" data-tauri-drag-region><b>{tr('任务详情')}</b></div>
         <button
           class="icon"
-          aria-label="回到对话"
-          title="回到对话"
+          aria-label={tr('回到对话')}
+          title={tr('回到对话')}
           onclick={() => {
             origin = 'chat';
             exitTask();
@@ -478,8 +484,8 @@
         >
         <button
           class="icon"
-          aria-label="收起"
-          title="收起，后台继续运行"
+          aria-label={tr('收起')}
+          title={tr('收起，后台继续运行')}
           onclick={() => win('hide')}><Minus /></button
         >
       </header>
@@ -487,40 +493,45 @@
         <section class="taskBody">
           <div class="row">
             <span class={['pill', { warn: task.status === 'failed' || task.status === 'waiting' }]}
-              >{labels[task.status]}</span
+              >{tr(labels[task.status])}</span
             >
           </div>
           <h2>{task.title}</h2>
           {#if task.legacy}
-            <p class="small">旧任务仅保留本地记录。继续时会将摘要交给新的 Codex 会话。</p>
+            <p class="small">{tr('旧任务仅保留本地记录。继续时会将摘要交给新的 Codex 会话。')}</p>
             {#if task.checkpoint}<details>
-                <summary>查看将发送的摘要</summary>
+                <summary>{tr('查看将发送的摘要')}</summary>
                 <p class="small">{task.checkpoint}</p>
               </details>{/if}
           {:else}
-            <p class="small">{task.model} · {task.effort}{task.computer ? ' · 电脑操作' : ''}</p>
+            <p class="small">
+              {task.model} · {task.effort}{task.computer ? ' · ' + tr('电脑操控') : ''}
+            </p>
           {/if}
           {#if task.status === 'unknown'}
-            <p class="small">上次连接意外中断。请先核对产物，确认后可在新会话补充要求。</p>
+            <p class="small">{tr('上次连接意外中断。请先核对产物，确认后可在新会话补充要求。')}</p>
             <button class="sub" onclick={() => run('acknowledge', { id: jobID })}
-              >我已核对，允许后续新开会话</button
+              >{tr('我已核对，允许后续新开会话')}</button
             >
           {/if}
           <button class="path" title={task.root} onclick={() => run('folder', { id: jobID })}
             ><FolderOpen size={16} /><span>{task.root}</span><ArrowUpRight size={14} /></button
           >
           <details>
-            <summary>任务要求 · {task.prompts.length}</summary>{#each task.prompts as msg}<p
+            <summary>{tr('任务要求')} · {task.prompts.length}</summary>{#each task.prompts as msg}<p
                 class="pre"
               >
                 {msg}
               </p>{/each}
           </details>
           <details>
-            <summary>执行记录 · {task.progress.length}</summary>
-            {#each task.progress as msg}<p class="small">{msg}</p>{/each}
+            <summary>{tr('执行记录')} · {task.progress.length}</summary>
+            {#each task.progress as msg}<p class="small">{localNotice(msg)}</p>{/each}
             {#if task.window}<p class="small">
-                上下文约 {Math.round((task.usage / task.window) * 100)}% · {task.usage.toLocaleString()}
+                {tr('上下文约')}
+                {Math.round((task.usage / task.window) * 100)}% · {task.usage.toLocaleString(
+                  ui.locale,
+                )}
                 /
                 {task.window.toLocaleString()}
               </p>{/if}
@@ -528,35 +539,40 @@
           </details>
           {#if task.approval}
             <div class="approval">
-              <b>需要你批准</b>
-              <pre>{task.approval[1]}</pre>
+              <b>{tr('需要你批准')}</b>
+              <pre>{approvalText(task.approval[1])}</pre>
               <div class="row">
                 {#each [false, true] as yes}<button
                     class={['chip', { accent: yes }]}
                     onclick={() => run('approve', { id: jobID, key: task?.approval?.[0], yes })}
-                    >{yes ? '允许这一次' : '拒绝'}</button
+                    >{yes ? tr('允许这一次') : tr('拒绝')}</button
                   >{/each}
               </div>
             </div>
           {:else if busy(task)}<p class="live">
-              <CircleDashed class="spin" size={17} />{task.stage}
+              <CircleDashed class="spin" size={17} />{localNotice(task.stage)}
             </p>{/if}
           {#if task.result || task.partial}<article class="result">
-              <Rich text={task.result || task.partial} streaming={!task.result && busy(task)} />
+              <Rich
+                text={['failed', 'stopped'].includes(task.status)
+                  ? localNotice(task.result)
+                  : task.result || task.partial}
+                streaming={!task.result && busy(task)}
+              />
             </article>{/if}
           <div class="row">
             {#if !busy(task) && task.session}<button
                 class="sub"
                 onclick={async () => {
                   if (await run('verify', { id: jobID }))
-                    toast('Codex 会话存在，请根据产物核实执行结果。');
-                }}><RefreshCw size={14} />核对记录</button
+                    toast(tr('Codex 会话存在，请根据产物核实执行结果。'));
+                }}><RefreshCw size={14} />{tr('核对记录')}</button
               >{/if}
             {#if task.result}<button class="sub" onclick={() => copy(task?.result || '', 'task')}
-                ><Copy size={14} />{copyID === 'task' ? '已复制' : '复制结果'}</button
+                ><Copy size={14} />{copyID === 'task' ? tr('已复制') : tr('复制结果')}</button
               >{/if}
             {#if busy(task)}<button class="sub warn" onclick={() => run('stop', { id: jobID })}
-                ><Square size={13} />停止任务</button
+                ><Square size={13} />{tr('停止任务')}</button
               >{/if}
           </div>
         </section>
@@ -568,15 +584,15 @@
               bind:value={text}
               oninput={resize}
               onkeydown={enter}
-              aria-label="继续任务"
-              placeholder={busy(task) ? '补充要求…' : '继续这个任务…'}
+              aria-label={tr('继续任务')}
+              placeholder={busy(task) ? tr('补充要求…') : tr('继续这个任务…')}
             ></textarea>
             <div class="row">
               {#if task.lookup || task.computer || busy(task)}<span class="muted"
-                  >{task.read_only || task.lookup ? '只读' : '工作区写入'} · {task.name}</span
+                  >{task.read_only || task.lookup ? tr('只读') : tr('工作区写入')} · {task.name}</span
                 >
               {:else}<label class="muted"
-                  ><input type="checkbox" bind:checked={allowWrite} /> 允许工作区写入</label
+                  ><input type="checkbox" bind:checked={allowWrite} /> {tr('允许工作区写入')}</label
                 >{/if}
               <button
                 class="send"
@@ -586,38 +602,46 @@
                   task.status === 'unknown' ||
                   task.status === 'stopping'}
                 onclick={send}
-                aria-label="发送"><ArrowUp /></button
+                aria-label={tr('发送')}><ArrowUp /></button
               >
             </div>
           </div>
         </footer>
-      {:else}<div class="empty">正在读取任务…</div>{/if}
+      {:else}<div class="empty">{tr('正在读取任务…')}</div>{/if}
     {:else if screen === 'chat'}
       <section class="messages" bind:this={feed} aria-live="polite">
         <div class="stack">
           {#each chat?.messages || [] as m}
             <div class={['message', { user: m.role === 'user' }]}>
-              <div class="bubble" aria-label={m.role === 'user' ? '我' : 'Luna'} role="group">
-                <Rich text={m.text} />
+              <div class="bubble" aria-label={m.role === 'user' ? tr('我') : 'Luna'} role="group">
+                <Rich
+                  text={m.role === 'assistant' && m.tag === '提示' ? localNotice(m.text) : m.text}
+                />
               </div>
             </div>
           {/each}
           {#if snap.preview}
-            <div class="message"><div class="bubble"><Rich text={snap.preview} streaming /></div></div>
+            <div class="message">
+              <div class="bubble"><Rich text={snap.preview} streaming /></div>
+            </div>
           {/if}
           {#if approval}
             <div class="message">
               <button class="bubble request" onclick={() => viewTask(approval!.id)}
-                >「{approval.title}」需要你确认，点这里查看。</button
+                >{tr('「{0}」需要你确认，点这里查看。', approval.title)}</button
               >
             </div>
           {/if}
           {#if snap.error}
             <div class="message">
               {#if snap.error.includes('登录 Codex')}
-                <button class="bubble request" onclick={() => page('settings')}>点这里登录 Codex</button>
+                <button class="bubble request" onclick={() => page('settings')}
+                  >{tr('点这里登录 Codex')}</button
+                >
               {:else}
-                <button class="bubble request" onclick={() => run('init')}>{snap.error} 点这里重试。</button>
+                <button class="bubble request" onclick={() => run('init')}
+                  >{localNotice(snap.error)} {tr('点这里重试。')}</button
+                >
               {/if}
             </div>
           {/if}
@@ -630,23 +654,29 @@
           bind:value={text}
           oninput={resize}
           onkeydown={enter}
-          aria-label="消息"
+          aria-label={tr('消息')}
           placeholder={chat?.private
-            ? '临时聊天…'
+            ? tr('临时聊天') + '…'
             : selected
-              ? '发给「' + selected.name + '」…'
-              : '和 Luna 说点什么…'}
+              ? tr('发给「{0}」…', selected.name)
+              : tr('和 Luna 说点什么…')}
         ></textarea>
         {#if snap.phase}
-          <button class="send busy" aria-label="停止" onclick={() => run('stop', { id: 'front' })}
+          <button
+            class="send busy"
+            aria-label={tr('停止')}
+            onclick={() => run('stop', { id: 'front' })}
             ><Square size={13} fill="currentColor" /></button
           >
         {:else if text.trim()}
-          <button class="send" disabled={!snap.ready || sending} onclick={send} aria-label="发送"
-            ><ArrowUp /></button
+          <button
+            class="send"
+            disabled={!snap.ready || sending}
+            onclick={send}
+            aria-label={tr('发送')}><ArrowUp /></button
           >
         {:else}
-          <button class="fold" aria-label="收起" onclick={() => win('hide')}
+          <button class="fold" aria-label={tr('收起')} onclick={() => win('hide')}
             ><ChevronDown size={18} /></button
           >
         {/if}
@@ -655,7 +685,7 @@
       <header>
         <button
           class="icon"
-          aria-label="返回"
+          aria-label={tr('返回')}
           onclick={() =>
             page(
               ['sessions', 'create'].includes(screen)
@@ -665,14 +695,17 @@
                   : 'chat',
             )}><ChevronLeft /></button
         >
-        <div class="brand" data-tauri-drag-region><b>{screens[screen]}</b></div>
+        <div class="brand" data-tauri-drag-region><b>{tr(screens[screen])}</b></div>
         {#if screen === 'projects'}<button
             class="icon"
-            aria-label="刷新项目"
+            aria-label={tr('刷新项目')}
             onclick={() => run('init')}><RefreshCw /></button
           >{/if}
-        <button class="icon" title="收起 · Esc" aria-label="收起" onclick={() => win('hide')}
-          ><Minus /></button
+        <button
+          class="icon"
+          title={tr('收起') + ' · Esc'}
+          aria-label={tr('收起')}
+          onclick={() => win('hide')}><Minus /></button
         >
       </header>
       <section class="list">
@@ -683,26 +716,26 @@
           </div>
           {#each [{ id: 'tasks', icon: ListChecks }, { id: 'projects', icon: FolderOpen }, { id: 'memory', icon: Brain }, { id: 'settings', icon: Settings2 }] as link}
             <button class="item" onclick={() => page(link.id)}
-              ><link.icon size={18} /><span>{screens[link.id]}</span><ChevronRight
+              ><link.icon size={18} /><span>{tr(screens[link.id])}</span><ChevronRight
                 size={16}
               /></button
             >
           {/each}
           <button class="item" onclick={() => changeChat()}
-            ><Plus size={17} /><span>新对话</span></button
+            ><Plus size={17} /><span>{tr('新对话')}</span></button
           >
           <button class="item" onclick={() => page('history')}
-            ><History size={17} /><span>对话记录</span></button
+            ><History size={17} /><span>{tr('对话记录')}</span></button
           >
           <button class="item" onclick={() => changeChat('', true)}
-            ><LockKeyhole size={17} /><span>开始临时聊天</span></button
+            ><LockKeyhole size={17} /><span>{tr('开始临时聊天')}</span></button
           >
           <button class="item" onclick={() => win('quit')}
-            ><Power size={17} /><span>退出 Luna</span></button
+            ><Power size={17} /><span>{tr('退出 Luna')}</span></button
           >
         {:else if screen === 'history'}
           <button class="item highlight" onclick={() => changeChat()}
-            ><Plus size={16} /> 新对话</button
+            ><Plus size={16} /> {tr('新对话')}</button
           >
           {#each snap.data.chats.filter((c) => !c.private) as c}
             <div class="entry">
@@ -710,20 +743,22 @@
                 class={['item', { active: c.id === chat?.id }]}
                 onclick={() => changeChat(c.id)}
                 ><MessageSquare size={16} /><span
-                  >{c.title}<small>{c.messages.length} 条消息</small></span
+                  >{c.messages.length ? c.title : tr(c.title)}<small
+                    >{tr('消息数')} · {c.messages.length}</small
+                  ></span
                 ></button
               >
               <button
                 class="micro"
-                title="删除 Luna 对话，不删除 Codex 任务"
-                aria-label="删除对话"
+                title={tr('删除 Luna 对话，不删除 Codex 任务')}
+                aria-label={tr('删除对话')}
                 onclick={() => {
                   if (confirm === c.id) {
                     run('removeChat', { id: c.id });
                     confirm = '';
                   } else confirm = c.id;
                 }}
-                >{#if confirm === c.id}确认删除{:else}<Trash2 size={15} />{/if}</button
+                >{#if confirm === c.id}{tr('确认删除')}{:else}<Trash2 size={15} />{/if}</button
               >
             </div>
           {/each}
@@ -731,33 +766,35 @@
           {#each tasks as t}
             <button class="item" onclick={() => viewTask(t.id)}
               ><span><b>{t.title}</b><small>{t.name} · {date(t.ts)}</small></span><i class="pill"
-                >{labels[t.status]}</i
+                >{tr(labels[t.status])}</i
               ><ChevronRight size={14} /></button
             >
           {:else}<div class="empty">
-              <ListChecks size={30} />还没有任务<button
+              <ListChecks size={30} />{tr('还没有任务')}<button
                 class="chip"
                 onclick={() => {
                   page('chat');
-                }}>开始一项任务</button
+                }}>{tr('开始一项任务')}</button
               >
             </div>{/each}
         {:else if screen === 'projects'}
           <div class="filter">
             <Search size={16} /><input
-              aria-label="搜索项目"
+              aria-label={tr('搜索项目')}
               bind:value={filter}
-              placeholder="项目名称、目录或别名"
+              placeholder={tr('项目名称、目录或别名')}
             />
           </div>
           <div class="row">
             <button class={['sub', { active: !project }]} onclick={() => choose()}
-              ><Orbit size={16} />自动选择</button
+              ><Orbit size={16} />{tr('自动选择')}</button
             >
-            <button class="sub" onclick={() => page('create')}><Plus size={16} />新建项目</button>
+            <button class="sub" onclick={() => page('create')}
+              ><Plus size={16} />{tr('新建项目')}</button
+            >
           </div>
           <p class="small">
-            未指定项目时，任务在 assistant 目录执行。这里仅列出由 Luna 管理的项目。
+            {tr('未指定项目时，任务在 assistant 目录执行。这里仅列出由 Luna 管理的项目。')}
           </p>
           {#each snap.projects.filter( (p) => (p.name + ' ' + p.roots.join(' ') + ' ' + (snap.data.aliases[p.id] || ''))
                 .toLowerCase()
@@ -775,8 +812,8 @@
                 >
                 <button
                   class="micro"
-                  title="查看最近的 Codex 会话"
-                  aria-label="查看历史会话"
+                  title={tr('查看最近的 Codex 会话')}
+                  aria-label={tr('查看历史会话')}
                   onclick={() => sessions(p, r)}><History size={16} /></button
                 >
               </div>
@@ -785,29 +822,29 @@
         {:else if screen === 'sessions'}
           <h3>{selected?.name}</h3>
           <p class="small">{root}</p>
-          {#if progress}<p class="live">正在加载历史记录…</p>
+          {#if progress}<p class="live">{tr('正在加载历史记录…')}</p>
           {:else}{#each recent as session}
               <button class="item" onclick={() => viewTask(session.id)}
-                ><span>{session.title || '未命名会话'}<small>{date(session.ts)}</small></span
+                ><span>{session.title || tr('未命名会话')}<small>{date(session.ts)}</small></span
                 ><ArrowUpRight size={15} /></button
               >
-            {:else}<p class="muted">没有匹配到近期会话。</p>{/each}{/if}
+            {:else}<p class="muted">{tr('没有匹配到近期会话。')}</p>{/each}{/if}
         {:else if screen === 'create'}
-          <h3>项目名称</h3>
+          <h3>{tr('项目名称')}</h3>
           <input
             class="field"
-            placeholder="例如，周报工具"
+            placeholder={tr('例如，周报工具')}
             bind:value={name}
             onkeydown={(e) => {
               if (e.key === 'Enter' && !e.isComposing) create();
             }}
           />
-          <p class="small">将在「文档 / Luna / Projects」新建目录并加入本地项目列表。</p>
+          <p class="small">{tr('工作目录')} · {ui.workspace}</p>
           <button class="chip accent" disabled={!name.trim() || !!snap.phase} onclick={create}
-            ><Plus size={15} />创建项目</button
+            ><Plus size={15} />{tr('创建项目')}</button
           >
-          <h3>添加已有目录</h3>
-          <input class="field" placeholder="输入本机项目的绝对路径" bind:value={folderPath} />
+          <h3>{tr('添加已有目录')}</h3>
+          <input class="field" placeholder={tr('输入本机项目的绝对路径')} bind:value={folderPath} />
           <button
             class="sub"
             disabled={!folderPath.trim()}
@@ -816,43 +853,87 @@
                 folderPath = '';
                 await page('projects');
               }
-            }}><FolderOpen size={15} />添加到项目列表</button
+            }}><FolderOpen size={15} />{tr('添加到项目列表')}</button
           >
         {:else if screen === 'memory'}
-          <p class="small">说“记住……”即可添加。锁定项目时只在该项目生效。</p>
+          <p class="small">{tr('说“记住……”即可添加。锁定项目时只在该项目生效。')}</p>
           {#each snap.data.memories as mem}
             <div class="entry">
               <div class="memory">
                 {mem.text}<small
                   >{mem.scope
-                    ? snap.projects.find((p) => p.id === mem.scope)?.name || '项目'
-                    : '个人'} ·
+                    ? snap.projects.find((p) => p.id === mem.scope)?.name || tr('项目')
+                    : tr('个人')} ·
                   {date(mem.ts)}</small
                 >
               </div>
               <button
                 class="micro"
-                title="忘记"
-                aria-label="忘记"
+                title={tr('忘记')}
+                aria-label={tr('忘记')}
                 onclick={() => run('forget', { id: mem.id })}><Trash2 size={15} /></button
               >
             </div>
-          {:else}<div class="empty"><Brain size={30} />还没有保存的记忆</div>{/each}
+          {:else}<div class="empty"><Brain size={30} />{tr('还没有保存的记忆')}</div>{/each}
         {:else if screen === 'settings'}
-          <h3>内置 Codex CLI {snap.cliVersion}</h3>
+          <label class="setting language">
+            <span>{tr('界面语言')}</span>
+            <select
+              class="field"
+              value={ui.language}
+              onchange={async (e) => {
+                const select = e.currentTarget;
+                if (!(await run('preference', { id: 'language', text: select.value })))
+                  select.value = ui.language;
+              }}
+            >
+              <option value="auto">{tr('跟随系统')}</option>
+              {#each Object.entries(languages) as [code, label]}
+                <option value={code} lang={code}>{label}</option>
+              {/each}
+            </select>
+          </label>
+          <p class="small">{tr('回复跟随你使用的语言。')}</p>
+          <h3>{tr('工作目录')}</h3>
+          <div class="row workspace">
+            <input
+              class="field"
+              aria-label={tr('工作目录')}
+              title={workspace}
+              bind:value={workspace}
+            />
+            <button
+              class="chip"
+              disabled={!workspace.trim() || workspace.trim() === ui.workspace}
+              onclick={async () => {
+                if (await run('preference', { id: 'workspace', text: workspace.trim() })) {
+                  workspace = ui.workspace;
+                  toast(tr('工作目录已更新'));
+                }
+              }}>{tr('保存')}</button
+            >
+          </div>
+          <p class="small">{tr('新项目和 assistant 目录将使用此位置。已有文件不会移动。')}</p>
+          <h3>{tr('内置 Codex CLI')} {snap.cliVersion}</h3>
           <p class="small">
-            {snap.connecting ? '正在连接…' : snap.models.length ? '已连接本机 Codex 账号' : '未连接'}
+            {snap.connecting
+              ? tr('正在连接…')
+              : snap.models.length
+                ? tr('已连接本机 Codex 账号')
+                : tr('未连接')}
           </p>
           {#if snap.models.length}
             <div class="small">
               {#each snap.models as profile}
-                <div>{profile.label} · {profile.model} · {profile.effort}</div>
+                <div>{tr(profile.label)} · {profile.model} · {profile.effort}</div>
               {/each}
             </div>
           {/if}
-          <p class="small">使用内置 CLI 和本机 Codex 登录状态，无需单独安装或填写密钥。</p>
+          <p class="small">{tr('使用内置 CLI 和本机 Codex 登录状态，无需单独安装或填写密钥。')}</p>
           {#if !snap.models.length && snap.ready}
-            <button class="sub" disabled={signingIn || snap.connecting}
+            <button
+              class="sub"
+              disabled={signingIn || snap.connecting}
               onclick={async () => {
                 signingIn = true;
                 try {
@@ -860,12 +941,15 @@
                 } finally {
                   signingIn = false;
                 }
-              }}>{signingIn ? '请在浏览器完成登录…' : '登录 Codex'}</button>
+              }}>{signingIn ? tr('请在浏览器完成登录…') : tr('登录 Codex')}</button
+            >
           {/if}
-          <p class="small">联网查询使用 Codex 搜索。电脑操作需要本机启用 Computer Use 插件。</p>
-          {#if snap.error}<p class="small">{snap.error}</p>{/if}
+          <p class="small">
+            {tr('联网查询使用 Codex 搜索。电脑操作需要本机启用 Computer Use 插件。')}
+          </p>
+          {#if snap.error}<p class="small">{localNotice(snap.error)}</p>{/if}
           {#if snap.profiles.length > 1}
-            <h3>本地档案</h3>
+            <h3>{tr('本地档案')}</h3>
             {#each snap.profiles as id, i}
               <button
                 class={['sub', { active: id === snap.profile }]}
@@ -873,13 +957,13 @@
                   snap.connecting ||
                   !!snap.phase ||
                   currentJobs.length > 0}
-                onclick={() => run('profile', { id })}>档案 {i + 1} · {id.slice(-6)}</button
+                onclick={() => run('profile', { id })}>{tr('档案')} {i + 1} · {id.slice(-6)}</button
               >
             {/each}
           {/if}
-          <h3>语音对话</h3>
+          <h3>{tr('语音对话')}</h3>
           <label class="setting">
-            <span class="row"><Mic size={16} />本地唤醒「露娜」</span>
+            <span class="row"><Mic size={16} />{tr('本地唤醒「露娜」')}</span>
             <input
               type="checkbox"
               checked={speech?.enabled ?? false}
@@ -889,34 +973,37 @@
           <div class="speech-settings">
             <div class="row">
               <span role="status" class={{ offline: speech?.phase === 'error' }}
-                >{speech?.message}</span
+                >{speech?.phase === 'speaking' ? speech.message : tr(speech?.message || '')}</span
               >
               {#if speech?.origin || speech?.phase === 'loading'}
                 <button class="sub" onclick={() => voice('stop')}
-                  ><Square size={13} />结束语音</button
+                  ><Square size={13} />{tr('结束语音')}</button
                 >
               {:else}
                 <button
                   class="sub"
-                  title="使用本地合成语音自检，不开麦、不发送消息"
-                  onclick={() => voice('preview')}><AudioLines size={16} />预览并自检</button
+                  title={tr('使用本地合成语音自检，不开麦、不发送消息')}
+                  onclick={() => voice('preview')}
+                  ><AudioLines size={16} />{tr('预览并自检')}</button
                 >
               {/if}
             </div>
             {#if speech?.phase === 'error' && speech.enabled}
               <button class="sub" onclick={() => voice('retry')}
-                ><RefreshCw size={14} />重新连接麦克风</button
+                ><RefreshCw size={14} />{tr('重新连接麦克风')}</button
               >
             {/if}
           </div>
           <p class="small">
-            可直接说“露娜，今天几号”。播完后 10 秒内可继续问，说“结束对话”或按 Ctrl + Shift + M
-            收起。音频只在本机处理，识别出的指令会发送到 Codex。预览使用本地示例，不发送消息。
+            {tr(
+              '可直接说“露娜，今天几号”。播完后 10 秒内可继续问，说“结束对话”或按 Ctrl + Shift + M 收起。音频只在本机处理，识别出的指令会发送到 Codex。预览使用本地示例，不发送消息。',
+            )}
           </p>
-          <h3>外观</h3>
+          <h3>{tr('外观')}</h3>
           <label class="setting"
-            >卡片不透明度 <input
-              aria-label="卡片不透明度"
+            >{tr('卡片不透明度')}
+            <input
+              aria-label={tr('卡片不透明度')}
               type="range"
               min="72"
               max="99"
@@ -926,30 +1013,32 @@
             {alpha}%</label
           >
           <label class="setting"
-            >减少动态效果 <input
+            >{tr('减少动态效果')}
+            <input
               type="checkbox"
               bind:checked={still}
               onchange={() => tick().then(prefs)}
             /></label
           >
-          <button class="sub" onclick={() => win('dock')}>小球回到右下角</button>
+          <button class="sub" onclick={() => win('dock')}>{tr('小球回到右下角')}</button>
           {#if selected}
-            <h3>{selected.name} 的别名</h3>
+            <h3>{tr('{0} 的别名', selected.name)}</h3>
             <div class="row">
-              <input class="field" placeholder="例如，后台" bind:value={alias} /><button
+              <input class="field" placeholder={tr('例如，后台')} bind:value={alias} /><button
                 class="chip"
                 onclick={async () => {
-                  if (await run('alias', { id: project, text: alias })) toast('别名已更新');
-                }}>保存</button
+                  if (await run('alias', { id: project, text: alias })) toast(tr('别名已更新'));
+                }}>{tr('保存')}</button
               >
             </div>
           {/if}
           <button class="sub" disabled={snap.connecting} onclick={() => run('init')}
-            ><RefreshCw size={14} />重新连接</button
+            ><RefreshCw size={14} />{tr('重新连接')}</button
           >
           <p class="small">
-            Ctrl + Shift + Space 展开或收起。Esc 收起。Shift + Enter
-            换行。退出会中断正在执行的任务。
+            {tr(
+              'Ctrl + Shift + Space 展开或收起。Esc 收起。Shift + Enter 换行。退出会中断正在执行的任务。',
+            )}
           </p>
         {/if}
       </section>

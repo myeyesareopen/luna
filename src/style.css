@@ -666,6 +666,34 @@ small {
 .filter {
   margin-bottom: 13px;
 }
+.language {
+  flex-wrap: wrap;
+  padding: 6px;
+}
+.language select {
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+  background-color: #1b2537;
+  cursor: pointer;
+}
+.workspace .field {
+  flex: 1;
+}
+.list :is(.sub, .chip),
+.taskBody :is(.sub, .chip),
+.compose label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.list .row,
+.speech-settings .row {
+  flex-wrap: wrap;
+}
+.list .workspace {
+  flex-wrap: nowrap;
+}
 .filter input {
   width: 100%;
   outline: none;

@@ -69,7 +69,10 @@ fn expand(a: &App) -> Result<()> {
         w
     } else {
         WebviewWindowBuilder::new(a, "panel", WebviewUrl::App("index.html".into()))
-            .title(preferences::translate(&preferences::current(a).locale, "Luna · 对话"))
+            .title(preferences::translate(
+                &preferences::current(a).locale,
+                "Luna · 对话",
+            ))
             .transparent(true)
             .decorations(false)
             .always_on_top(true)
@@ -315,7 +318,8 @@ fn localize_tray(app: &App, lang: &str) -> Result<()> {
     for (item, key) in &app.state::<TrayLabels>().0 {
         item.set_text(preferences::translate(lang, key))?;
     }
-    app.state::<CheckMenuItem<tauri::Wry>>().set_text(preferences::translate(lang, "本地语音唤醒"))?;
+    app.state::<CheckMenuItem<tauri::Wry>>()
+        .set_text(preferences::translate(lang, "本地语音唤醒"))?;
     if let Some(tray) = app.tray_by_id("luna") {
         tray.set_tooltip(Some(preferences::translate(lang, "Luna 桌面助理")))?;
     }

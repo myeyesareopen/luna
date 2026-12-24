@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from './i18n.svelte';
   import { onMount, untrack } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
   import { invoke } from '@tauri-apps/api/core';
@@ -203,7 +204,11 @@
               ></i>{/each}</span
           >
         {/if}
-        <span class="text">{status?.preview ? '预览 · ' : ''}{status?.message || ''}</span>
+        <span class="text"
+          >{status?.preview ? tr('预览') + ' · ' : ''}{status?.phase === 'speaking'
+            ? status.message
+            : tr(status?.message || '')}</span
+        >
       </div>
     </div>
   {/if}

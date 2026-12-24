@@ -35,10 +35,32 @@ Function LunaBrowseFolder
   ${EndIf}
 FunctionEnd
 
-!macro LunaOption CODE LABEL
+!macro LunaLanguageChoices OP
+  !insertmacro ${OP} "zh" "简体中文" 2052
+  !insertmacro ${OP} "en" "English" 1033
+  !insertmacro ${OP} "ja" "日本語" 1041
+  !insertmacro ${OP} "ko" "한국어" 1042
+  !insertmacro ${OP} "fr" "Français" 1036
+  !insertmacro ${OP} "de" "Deutsch" 1031
+  !insertmacro ${OP} "es" "Español" 1034
+  !insertmacro ${OP} "pt" "Português (Brasil)" 1046
+!macroend
+
+!macro LunaOption CODE LABEL LCID
   ${NSD_CB_AddString} $LunaLanguageBox "${LABEL}"
   ${If} $LunaLanguage == "${CODE}"
     ${NSD_CB_SelectStringExact} $LunaLanguageBox "${LABEL}"
+  ${ElseIf} $LunaLanguage == ""
+  ${AndIf} $LANGUAGE == ${LCID}
+  ${AndIf} $1 != $2
+    ; A different setup language is a useful default on the first install.
+    ${NSD_CB_SelectStringExact} $LunaLanguageBox "${LABEL}"
+  ${EndIf}
+!macroend
+
+!macro LunaReadOption CODE LABEL LCID
+  ${If} $0 == "${LABEL}"
+    StrCpy $LunaLanguage "${CODE}"
   ${EndIf}
 !macroend
 
@@ -68,14 +90,10 @@ Function LunaOptions
   Pop $LunaLanguageBox
   ${NSD_CB_AddString} $LunaLanguageBox "$(LunaAuto)"
   ${NSD_CB_SetSelectionIndex} $LunaLanguageBox 0
-  !insertmacro LunaOption "zh" "简体中文"
-  !insertmacro LunaOption "en" "English"
-  !insertmacro LunaOption "ja" "日本語"
-  !insertmacro LunaOption "ko" "한국어"
-  !insertmacro LunaOption "fr" "Français"
-  !insertmacro LunaOption "de" "Deutsch"
-  !insertmacro LunaOption "es" "Español"
-  !insertmacro LunaOption "pt" "Português (Brasil)"
+  System::Call 'kernel32::GetUserDefaultUILanguage() i.r1'
+  IntOp $1 $1 & 0x3ff
+  IntOp $2 $LANGUAGE & 0x3ff
+  !insertmacro LunaLanguageChoices LunaOption
   ${NSD_CreateLabel} 0 49u 100% 12u "$(LunaWork)"
   Pop $0
   ${NSD_CreateDirRequest} 0 64u -64u 14u "$LunaRoot"
@@ -92,32 +110,7 @@ Function LunaOptionsLeave
   ${NSD_GetText} $LunaRootBox $LunaRoot
   ${NSD_GetText} $LunaLanguageBox $0
   StrCpy $LunaLanguage "auto"
-  ${Switch} $0
-    ${Case} "简体中文"
-      StrCpy $LunaLanguage "zh"
-      ${Break}
-    ${Case} "English"
-      StrCpy $LunaLanguage "en"
-      ${Break}
-    ${Case} "日本語"
-      StrCpy $LunaLanguage "ja"
-      ${Break}
-    ${Case} "한국어"
-      StrCpy $LunaLanguage "ko"
-      ${Break}
-    ${Case} "Français"
-      StrCpy $LunaLanguage "fr"
-      ${Break}
-    ${Case} "Deutsch"
-      StrCpy $LunaLanguage "de"
-      ${Break}
-    ${Case} "Español"
-      StrCpy $LunaLanguage "es"
-      ${Break}
-    ${Case} "Português (Brasil)"
-      StrCpy $LunaLanguage "pt"
-      ${Break}
-  ${EndSwitch}
+  !insertmacro LunaLanguageChoices LunaReadOption
   ${GetRoot} "$LunaRoot" $0
   StrCmp $0 "" invalid
   ClearErrors
